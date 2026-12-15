@@ -34,6 +34,7 @@ interface TreatCheckoutDrawerProps {
   customAmountNgn: number;
   currency: CurrencyCode;
   profile: CreatorProfile;
+  onCurrencyChange?: (code: CurrencyCode) => void;
   onUpdateQty: (itemId: string, delta: number) => void;
   onSetCustomAmount: (amountNgn: number) => void;
   onClearCustomAmount: () => void;
@@ -114,13 +115,16 @@ export function TreatCheckoutDrawer({
   customAmountNgn,
   currency,
   profile,
+  onCurrencyChange,
   onUpdateQty,
   onSetCustomAmount,
   onClearCustomAmount,
   onSuccessComplete,
 }: TreatCheckoutDrawerProps) {
   const [supporterName, setSupporterName] = useState('');
-  const [drawerCustomInput, setDrawerCustomInput] = useState('1000');
+  const [drawerCustomInput, setDrawerCustomInput] = useState(
+    currency === 'USD' ? '5' : '1000'
+  );
   const [note, setNote] = useState('');
   const [paymentMethod, setPaymentMethod] =
     useState<PaymentMethodTab>('bachs_transfer');
@@ -157,13 +161,14 @@ export function TreatCheckoutDrawer({
   useEffect(() => {
     if (open) {
       setErrorMsg(null);
+      setDrawerCustomInput(currency === 'USD' ? '5' : '1000');
       if (profile.bachsAccountNumber) {
         setPaymentMethod('bachs_transfer');
       } else if (profile.bachsPaymentLink) {
         setPaymentMethod('bachs_link');
       }
     }
-  }, [open, profile.bachsAccountNumber, profile.bachsPaymentLink]);
+  }, [open, currency, profile.bachsAccountNumber, profile.bachsPaymentLink]);
 
   if (!open) return null;
 
@@ -439,18 +444,42 @@ export function TreatCheckoutDrawer({
               </div>
 
               <div className="bg-[#FAFAFA] border border-[#E4E4E7] rounded-xl p-5 space-y-3">
-                <label
-                  htmlFor="drawer-custom-amount"
-                  className="block text-sm font-medium text-[#18181B]"
-                >
-                  Send Custom Amount (NGN ₦, min 1,000)
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="drawer-custom-amount"
+                    className="block text-sm font-medium text-[#18181B]"
+                  >
+                    Send Custom Amount ({currency === 'USD' ? 'USD $, min $1' : 'NGN ₦, min 1,000'})
+                  </label>
+                  {onCurrencyChange && (
+                    <div className="inline-flex items-center p-0.5 bg-white border border-[#E4E4E7] rounded-md">
+                      {(['NGN', 'USD'] as CurrencyCode[]).map((code) => (
+                        <button
+                          key={code}
+                          type="button"
+                          onClick={() => {
+                            onCurrencyChange(code);
+                            setErrorMsg(null);
+                            setDrawerCustomInput(code === 'USD' ? '5' : '1000');
+                          }}
+                          className={`px-2 py-0.5 font-mono text-[11px] font-medium rounded ${
+                            currency === code
+                              ? 'bg-[#18181B] text-white'
+                              : 'text-[#52525B]'
+                          }`}
+                        >
+                          {code === 'NGN' ? '₦' : '$'}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <div className="flex gap-2">
                   <input
                     id="drawer-custom-amount"
                     type="number"
-                    min={1000}
-                    step={100}
+                    min={currency === 'USD' ? 1 : 1000}
+                    step={currency === 'USD' ? 'any' : 100}
                     value={drawerCustomInput}
                     onChange={(e) => setDrawerCustomInput(e.target.value)}
                     className="flex-1 min-h-[44px] px-3.5 font-mono text-sm bg-white border border-[#D4D4D8] rounded-lg focus:outline-none focus:border-[#D97706]"
@@ -459,6 +488,15 @@ export function TreatCheckoutDrawer({
                     type="button"
                     onClick={() => {
                       const val = Number(drawerCustomInput);
+                      if (currency === 'USD') {
+                        if (!Number.isFinite(val) || val < 1) {
+                          setErrorMsg('Minimum dollar amount is $1.');
+                          return;
+                        }
+                        setErrorMsg(null);
+                        onSetCustomAmount(Math.round(val * 1500));
+                        return;
+                      }
                       if (!Number.isFinite(val) || val < 1000) {
                         setErrorMsg('Minimum meal amount is ₦1,000.');
                         return;

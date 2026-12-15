@@ -6,9 +6,7 @@ import {
   Copy,
   Check,
   ExternalLink,
-  Landmark,
   CheckCircle2,
-  Clock,
   Menu as MenuIcon,
   X,
   ArrowUpRight,
@@ -22,6 +20,7 @@ import {
   orderBy,
   query,
   limit,
+  where,
   updateDoc,
   increment,
   serverTimestamp,
@@ -63,7 +62,9 @@ const CATEGORY_FILTERS: CategoryFilter[] = [
   'Drinks',
 ];
 
-const QUICK_CUSTOM_AMOUNTS = [1000, 2500, 5000];
+const QUICK_CUSTOM_AMOUNTS_NGN = [1000, 2500, 5000];
+const QUICK_CUSTOM_AMOUNTS_USD = [1, 5, 10];
+const NGN_PER_USD = 1500;
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -214,13 +215,19 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Live Supporter Wall listener
+  // Live Supporter Wall listener (public only reads verified gifts; admin reads all for Receipts)
   useEffect(() => {
-    const giftsQuery = query(
-      collection(db, 'mealGifts'),
-      orderBy('createdAt', 'desc'),
-      limit(30)
-    );
+    const giftsQuery = isNomsoAdmin
+      ? query(
+          collection(db, 'mealGifts'),
+          orderBy('createdAt', 'desc'),
+          limit(30)
+        )
+      : query(
+          collection(db, 'mealGifts'),
+          where('status', '==', 'verified'),
+          limit(30)
+        );
     const unsub = onSnapshot(
       giftsQuery,
       (snap) => {
@@ -249,6 +256,7 @@ export default function App() {
             createdAtMs: ts,
           };
         });
+        loaded.sort((a, b) => b.createdAtMs - a.createdAtMs);
         setGifts(loaded);
         setGiftsLoading(false);
       },
@@ -258,7 +266,7 @@ export default function App() {
       }
     );
     return unsub;
-  }, []);
+  }, [isNomsoAdmin]);
 
   // Private payment screenshot proofs listener (admin-only)
   useEffect(() => {
@@ -343,16 +351,15 @@ export default function App() {
     [verifiedGifts]
   );
   const liveMealsCount = verifiedGifts.length;
-  const pendingMealsCount = gifts.length - verifiedGifts.length;
   const mostGiftedDish = useMemo(() => {
-    if (gifts.length === 0) {
+    if (verifiedGifts.length === 0) {
       return {
         title: 'None yet',
         subtitle: 'Waiting for the first plate',
       };
     }
     const counts: Record<string, number> = {};
-    for (const g of gifts) {
+    for (const g of verifiedGifts) {
       for (const id of g.dishIds) {
         counts[id] = (counts[id] || 0) + 1;
       }
@@ -368,12 +375,14 @@ export default function App() {
     const matchedMenu = menuItems.find((m) => m.id === topId);
     const title =
       matchedMenu?.title ||
-      (topId === 'custom_treat' ? 'Custom Meal Treat' : gifts[0].dishSummary);
+      (topId === 'custom_treat'
+        ? 'Custom Meal Treat'
+        : verifiedGifts[0].dishSummary);
     return {
       title,
       subtitle: `${sorted[0][1]} ${sorted[0][1] === 1 ? 'order' : 'orders'} recorded live`,
     };
-  }, [gifts, menuItems]);
+  }, [verifiedGifts, menuItems]);
 
   const hasBachsConfigured = Boolean(
     profile.bachsAccountNumber.trim() || profile.bachsPaymentLink.trim()
@@ -624,10 +633,7 @@ export default function App() {
                   Math.round(liveRaisedNgn / 1500),
                   currency
                 )}{' '}
-                verified total
-                {pendingMealsCount > 0
-                  ? ` · ${pendingMealsCount} pending check`
-                  : ''}
+                total received live
               </p>
             </div>
 
@@ -712,7 +718,11 @@ export default function App() {
                     <button
                       key={code}
                       type="button"
-                      onClick={() => setCurrency(code)}
+                      onClick={() => {
+                        setCurrency(code);
+                        setCustomError(null);
+                        setCustomInput(code === 'USD' ? '5' : '1000');
+                      }}
                       aria-pressed={currency === code}
                       className={`px-3 py-1.5 font-mono text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[34px] ${
                         currency === code
@@ -723,6 +733,113 @@ export default function App() {
                       {code === 'NGN' ? 'NGN ₦' : 'USD $'}
                     </button>
                   ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Send a Generous Meal 😊 Strip (Naira or Dollar) */}
+            <div className="bg-[#FAFAFA] border border-[#E4E4E7] rounded-xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+              <div className="space-y-1">
+                <h3 className="font-display text-lg font-semibold text-[#18181B]">
+                  Send a Generous Meal 😊
+                </h3>
+                <p className="text-sm text-[#52525B]">
+                  Enter any amount in Naira (min ₦1,000) or Dollar (min $1) with
+                  no maximum limit.
+                </p>
+                {customError && (
+                  <p className="text-xs text-[#B91C1C] font-medium pt-1">
+                    {customError}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
+                {(currency === 'USD'
+                  ? QUICK_CUSTOM_AMOUNTS_USD
+                  : QUICK_CUSTOM_AMOUNTS_NGN
+                ).map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => {
+                      setCustomError(null);
+                      setCustomInput(String(amt));
+                      handleQuickSendAmount(
+                        currency === 'USD'
+                          ? Math.round(amt * NGN_PER_USD)
+                          : amt
+                      );
+                    }}
+                    className="px-3.5 sm:px-4 py-2.5 font-mono text-xs font-medium bg-white border border-[#E4E4E7] hover:border-[#D97706] rounded-lg tabular-nums min-h-[42px]"
+                  >
+                    {currency === 'USD'
+                      ? `$${amt}`
+                      : `₦${amt.toLocaleString('en-NG')}`}
+                  </button>
+                ))}
+
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                  <div className="inline-flex items-center p-1 bg-white border border-[#E4E4E7] rounded-lg min-h-[42px]">
+                    {(['NGN', 'USD'] as CurrencyCode[]).map((code) => (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => {
+                          setCurrency(code);
+                          setCustomError(null);
+                          setCustomInput(code === 'USD' ? '5' : '1000');
+                        }}
+                        className={`px-2.5 py-1 font-mono text-xs font-medium rounded-md transition-colors ${
+                          currency === code
+                            ? 'bg-[#18181B] text-white'
+                            : 'text-[#52525B] hover:text-[#18181B]'
+                        }`}
+                      >
+                        {code === 'NGN' ? '₦' : '$'}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="number"
+                    min={currency === 'USD' ? 1 : 1000}
+                    step={currency === 'USD' ? 'any' : 100}
+                    aria-label={
+                      currency === 'USD'
+                        ? 'Custom meal amount in USD (minimum 1, no maximum)'
+                        : 'Custom meal amount in Naira (minimum 1,000, no maximum)'
+                    }
+                    value={customInput}
+                    onChange={(e) => {
+                      setCustomInput(e.target.value);
+                      if (customError) setCustomError(null);
+                    }}
+                    className="flex-1 min-w-[90px] sm:flex-none sm:w-32 min-h-[42px] px-3 font-mono text-sm bg-white border border-[#D4D4D8] rounded-lg focus:outline-none focus:border-[#D97706]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const val = Number(customInput);
+                      if (currency === 'USD') {
+                        if (!Number.isFinite(val) || val < 1) {
+                          setCustomError('Minimum dollar amount is $1.');
+                          return;
+                        }
+                        setCustomError(null);
+                        handleQuickSendAmount(Math.round(val * NGN_PER_USD));
+                        return;
+                      }
+                      if (!Number.isFinite(val) || val < 1000) {
+                        setCustomError('Minimum meal amount is ₦1,000.');
+                        return;
+                      }
+                      setCustomError(null);
+                      handleQuickSendAmount(Math.round(val));
+                    }}
+                    className="px-4 py-2.5 text-sm font-medium text-white bg-[#D97706] hover:bg-[#B45309] rounded-lg whitespace-nowrap shrink-0 min-h-[42px]"
+                  >
+                    Send a Generous Meal 😊
+                  </button>
                 </div>
               </div>
             </div>
@@ -822,71 +939,6 @@ export default function App() {
                 );
               })}
             </div>
-
-            {/* Custom Treat Amount Strip */}
-            <div className="bg-[#FAFAFA] border border-[#E4E4E7] rounded-xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-              <div className="space-y-1">
-                <h3 className="font-display text-lg font-semibold text-[#18181B]">
-                  Send a Custom Meal Amount
-                </h3>
-                <p className="text-sm text-[#52525B]">
-                  Minimum ₦1,000 with no maximum limit — input any Naira amount
-                  you want to send.
-                </p>
-                {customError && (
-                  <p className="text-xs text-[#B91C1C] font-medium pt-1">
-                    {customError}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
-                {QUICK_CUSTOM_AMOUNTS.map((amt) => (
-                  <button
-                    key={amt}
-                    type="button"
-                    onClick={() => {
-                      setCustomError(null);
-                      setCustomInput(String(amt));
-                      handleQuickSendAmount(amt);
-                    }}
-                    className="px-3.5 sm:px-4 py-2.5 font-mono text-xs font-medium bg-white border border-[#E4E4E7] hover:border-[#D97706] rounded-lg tabular-nums min-h-[42px]"
-                  >
-                    ₦{amt.toLocaleString('en-NG')}
-                  </button>
-                ))}
-
-                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                  <input
-                    type="number"
-                    min={1000}
-                    step={100}
-                    aria-label="Custom meal amount in Naira (minimum 1,000, no maximum)"
-                    value={customInput}
-                    onChange={(e) => {
-                      setCustomInput(e.target.value);
-                      if (customError) setCustomError(null);
-                    }}
-                    className="flex-1 min-w-[100px] sm:flex-none sm:w-36 min-h-[42px] px-3 font-mono text-sm bg-white border border-[#D4D4D8] rounded-lg focus:outline-none focus:border-[#D97706]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const val = Number(customInput);
-                      if (!Number.isFinite(val) || val < 1000) {
-                        setCustomError('Minimum meal amount is ₦1,000.');
-                        return;
-                      }
-                      setCustomError(null);
-                      handleQuickSendAmount(Math.round(val));
-                    }}
-                    className="px-4 py-2.5 text-sm font-medium text-white bg-[#D97706] hover:bg-[#B45309] rounded-lg whitespace-nowrap shrink-0 min-h-[42px]"
-                  >
-                    Send Custom Treat
-                  </button>
-                </div>
-              </div>
-            </div>
           </div>
         </section>
 
@@ -923,14 +975,14 @@ export default function App() {
                   />
                 ))}
               </div>
-            ) : gifts.length === 0 ? (
+            ) : verifiedGifts.length === 0 ? (
               <div className="bg-white border border-[#E4E4E7] rounded-xl p-10 text-center space-y-3">
                 <p className="font-display text-xl font-semibold text-[#18181B]">
-                  No meals gifted yet
+                  No verified meals yet
                 </p>
                 <p className="text-sm text-[#52525B] max-w-md mx-auto">
-                  Every real meal sent via Bachs appears here live with your
-                  name, dish choice, and note.
+                  Every verified meal sent via OPAY or Bachs appears here live
+                  with your name, dish choice, and note.
                 </p>
                 <button
                   type="button"
@@ -942,7 +994,7 @@ export default function App() {
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {gifts.map((gift) => (
+                {verifiedGifts.map((gift) => (
                   <article
                     key={gift.id}
                     className="bg-white border border-[#E4E4E7] rounded-xl p-6 flex flex-col justify-between gap-4"
@@ -966,24 +1018,9 @@ export default function App() {
                               currency
                             )}
                           </p>
-                          <span
-                            className={`inline-flex items-center gap-1 text-[11px] font-medium mt-0.5 ${
-                              gift.status === 'verified'
-                                ? 'text-[#15803D]'
-                                : 'text-[#B45309]'
-                            }`}
-                          >
-                            {gift.status === 'verified' ? (
-                              <>
-                                <CheckCircle2 className="w-3 h-3" />
-                                <span>Verified Receipt</span>
-                              </>
-                            ) : (
-                              <>
-                                <Clock className="w-3 h-3" />
-                                <span>Pending Verification</span>
-                              </>
-                            )}
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium mt-0.5 text-[#15803D]">
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>Verified Receipt</span>
                           </span>
                         </div>
                       </div>
@@ -1054,16 +1091,8 @@ export default function App() {
                 or Bachs payment link—supporting local bank transfers, cards,
                 and USD.
               </p>
-              <div className="pt-2 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setCheckoutOpen(true)}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#18181B] hover:bg-[#27272A] rounded-lg transition-colors min-h-[42px]"
-                >
-                  <Landmark className="w-4 h-4" />
-                  <span>Send a Meal Treat</span>
-                </button>
-                {isNomsoAdmin && (
+              {isNomsoAdmin && (
+                <div className="pt-2 flex flex-wrap items-center gap-3">
                   <button
                     type="button"
                     onClick={() => setStudioOpen(true)}
@@ -1071,8 +1100,8 @@ export default function App() {
                   >
                     <span>Update Payout Details</span>
                   </button>
-                )}
-              </div>
+                </div>
+              )}
             </div>
 
             <div className="lg:col-span-6 bg-[#FAFAFA] border border-[#E4E4E7] rounded-xl p-6 md:p-8 space-y-5">
@@ -1202,6 +1231,7 @@ export default function App() {
         customAmountNgn={customAmountNgn}
         currency={currency}
         profile={profile}
+        onCurrencyChange={(nextCurrency) => setCurrency(nextCurrency)}
         onUpdateQty={handleUpdateQty}
         onSetCustomAmount={(amt) => setCustomAmountNgn(amt)}
         onClearCustomAmount={() => setCustomAmountNgn(0)}

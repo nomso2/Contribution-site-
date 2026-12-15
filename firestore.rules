@@ -144,8 +144,8 @@ service cloud.firestore {
     }
 
     match /mealGifts/{giftId} {
-      allow get: if isValidId(giftId);
-      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 50);
+      allow get: if isValidId(giftId) && (isAdmin() || existing().status == 'verified');
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 50 && existing().status == 'verified');
       allow create: if isValidId(giftId)
         && isValidMealGift(incoming())
         && incoming().createdAt == request.time
@@ -178,7 +178,8 @@ service cloud.firestore {
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'creatorReply', 'updatedAt']))
           || (
-            incoming().diff(existing()).affectedKeys().hasOnly(['cheersCount', 'updatedAt'])
+            existing().status == 'verified'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['cheersCount', 'updatedAt'])
             && incoming().cheersCount == existing().cheersCount + 1
           )
         );
