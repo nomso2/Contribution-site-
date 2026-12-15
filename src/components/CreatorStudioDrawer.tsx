@@ -1,0 +1,871 @@
+import { useState, useEffect, type FormEvent } from 'react';
+import {
+  X,
+  Check,
+  AlertCircle,
+  LogOut,
+  Plus,
+  CheckCircle2,
+  Landmark,
+  Utensils,
+  MessageSquareHeart,
+  UserCheck,
+} from 'lucide-react';
+import { signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  doc,
+  setDoc,
+  updateDoc,
+  serverTimestamp,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  ADMIN_EMAIL,
+  auth,
+  db,
+  googleProvider,
+  OperationType,
+  handleFirestoreError,
+} from '../lib/firebase';
+import {
+  DEFAULT_MENU_ITEMS,
+  formatCurrency,
+  type CreatorProfile,
+  type CurrencyCode,
+  type MealGift,
+  type MenuCategory,
+  type MenuItem,
+} from '../data/nomsoDefaults';
+
+interface CreatorStudioDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  user: User | null;
+  profile: CreatorProfile;
+  menuItems: MenuItem[];
+  gifts: MealGift[];
+  hasFirestoreMenu: boolean;
+}
+
+type StudioTab = 'bachs' | 'profile' | 'menu' | 'receipts';
+
+const CATEGORIES: MenuCategory[] = [
+  'Signature',
+  'Grill & Sides',
+  'Breakfast & Malt',
+  'Late Night',
+];
+
+export function CreatorStudioDrawer({
+  open,
+  onClose,
+  user,
+  profile,
+  menuItems,
+  gifts,
+  hasFirestoreMenu,
+}: CreatorStudioDrawerProps) {
+  const [tab, setTab] = useState<StudioTab>('bachs');
+  const [saving, setSaving] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Form states synced with profile
+  const [formProfile, setFormProfile] = useState<CreatorProfile>(profile);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+
+  // New dish form
+  const [newDishTitle, setNewDishTitle] = useState('');
+  const [newDishCategory, setNewDishCategory] =
+    useState<MenuCategory>('Signature');
+  const [newDishDesc, setNewDishDesc] = useState('');
+  const [newDishPriceNgn, setNewDishPriceNgn] = useState('7000');
+  const [newDishPriceUsd, setNewDishPriceUsd] = useState('5');
+  const [newDishPrepNote, setNewDishPrepNote] = useState('Chef pick');
+
+  useEffect(() => {
+    setFormProfile(profile);
+  }, [profile]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const isNomsoAdmin =
+    Boolean(user?.emailVerified) &&
+    user?.email === ADMIN_EMAIL;
+
+  const handleSignIn = async () => {
+    setErrorMsg(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Google sign-in could not complete.'
+      );
+    }
+  };
+
+  const handleSaveProfile = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setStatusMsg(null);
+
+    if (
+      formProfile.bachsPaymentLink &&
+      !/^https?:\/\/.+/i.test(formProfile.bachsPaymentLink.trim())
+    ) {
+      setErrorMsg('Bachs payment link must start with https:// or http://');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const payload = {
+        handle: 'nomso',
+        displayName: formProfile.displayName.trim().slice(0, 60) || 'Nomso',
+        headline:
+          formProfile.headline.trim().slice(0, 140) || 'Food Table',
+        bio:
+          formProfile.bio.trim().slice(0, 500) ||
+          'Pick a dish from my real cravings menu below, attach a quick note, and feel free to send to this account.',
+        location: formProfile.location.trim().slice(0, 80) || 'Lagos, Nigeria',
+        weeklyGoalNgn: Math.max(1000, Number(formProfile.weeklyGoalNgn) || 100000),
+        baseMealsCount: 0,
+        baseRaisedNgn: 0,
+        bachsPaymentLink: formProfile.bachsPaymentLink.trim().slice(0, 300),
+        bachsAccountNumber: formProfile.bachsAccountNumber.trim().slice(0, 24),
+        bachsBankName: formProfile.bachsBankName.trim().slice(0, 80),
+        bachsAccountName: formProfile.bachsAccountName.trim().slice(0, 80),
+        preferredCurrency: (formProfile.preferredCurrency === 'USD'
+          ? 'USD'
+          : 'NGN') as CurrencyCode,
+        updatedAt: serverTimestamp(),
+      };
+
+      try {
+        await setDoc(doc(db, 'creators', 'nomso'), payload);
+      } catch (fsErr) {
+        handleFirestoreError(fsErr, OperationType.WRITE, 'creators/nomso');
+      }
+      setStatusMsg('Saved directly to Nomso’s storefront.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Save failed.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSeedDefaultMenu = async () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setSaving(true);
+    try {
+      const batch = writeBatch(db);
+      for (const item of DEFAULT_MENU_ITEMS) {
+        batch.set(doc(db, 'menuItems', item.id), {
+          title: item.title,
+          category: item.category,
+          description: item.description,
+          priceNgn: item.priceNgn,
+          priceUsd: item.priceUsd,
+          prepNote: item.prepNote,
+          imageUrl: item.imageUrl,
+          available: item.available,
+          sortOrder: item.sortOrder,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      try {
+        await batch.commit();
+      } catch (fsErr) {
+        handleFirestoreError(fsErr, OperationType.WRITE, 'menuItems');
+      }
+      setStatusMsg('Default 5-dish menu published to Firestore.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to seed menu.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleItemAvailability = async (item: MenuItem) => {
+    setErrorMsg(null);
+    try {
+      await setDoc(doc(db, 'menuItems', item.id), {
+        title: item.title,
+        category: item.category,
+        description: item.description,
+        priceNgn: item.priceNgn,
+        priceUsd: item.priceUsd,
+        prepNote: item.prepNote,
+        imageUrl: item.imageUrl,
+        available: !item.available,
+        sortOrder: item.sortOrder,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (fsErr) {
+      handleFirestoreError(fsErr, OperationType.UPDATE, `menuItems/${item.id}`);
+    }
+  };
+
+  const handleAddDish = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setStatusMsg(null);
+
+    const cleanTitle = newDishTitle.trim().slice(0, 80);
+    const cleanDesc = newDishDesc.trim().slice(0, 220);
+    const ngn = Math.max(1000, Number(newDishPriceNgn) || 1000);
+    const usd = Math.max(0.5, Number(newDishPriceUsd) || 1);
+
+    if (cleanTitle.length < 2 || cleanDesc.length < 5) {
+      setErrorMsg('Enter a dish title and short appetizing description.');
+      return;
+    }
+
+    const slug = `${cleanTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .slice(0, 32)}_${Date.now().toString(36)}`;
+
+    setSaving(true);
+    try {
+      try {
+        await setDoc(doc(db, 'menuItems', slug), {
+          title: cleanTitle,
+          category: newDishCategory,
+          description: cleanDesc,
+          priceNgn: ngn,
+          priceUsd: usd,
+          prepNote: newDishPrepNote.trim().slice(0, 80) || 'Fresh addition',
+          imageUrl: '',
+          available: true,
+          sortOrder: menuItems.length + 1,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (fsErr) {
+        handleFirestoreError(fsErr, OperationType.CREATE, `menuItems/${slug}`);
+      }
+      setNewDishTitle('');
+      setNewDishDesc('');
+      setStatusMsg(`Added "${cleanTitle}" to your live menu.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to add dish.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleVerifyAndReply = async (gift: MealGift, markVerified: boolean) => {
+    setErrorMsg(null);
+    const reply = (replyDrafts[gift.id] ?? gift.creatorReply).trim().slice(0, 280);
+    try {
+      await updateDoc(doc(db, 'mealGifts', gift.id), {
+        status: markVerified ? 'verified' : gift.status,
+        creatorReply: reply,
+        updatedAt: serverTimestamp(),
+      });
+      setStatusMsg(`Updated receipt ${gift.paymentReference}.`);
+    } catch (fsErr) {
+      handleFirestoreError(fsErr, OperationType.UPDATE, `mealGifts/${gift.id}`);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-[#18181B]/60"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="creator-studio-title"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-2xl bg-white h-full overflow-y-auto border-l border-[#E4E4E7] flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-sm px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between gap-4">
+          <div>
+            <h2
+              id="creator-studio-title"
+              className="font-display text-xl font-semibold text-[#18181B]"
+            >
+              Creator Studio &amp; Bachs Setup
+            </h2>
+            <p className="text-xs text-[#71717A] mt-0.5">
+              Connect your Bachs account, update dishes, and thank friends
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close creator studio"
+            className="inline-flex items-center justify-center w-10 h-10 rounded-lg border border-[#E4E4E7] text-[#18181B] hover:bg-[#F4F4F5]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-6 flex-1 space-y-6">
+          {!user ? (
+            <div className="bg-[#FAFAFA] border border-[#E4E4E7] rounded-xl p-8 text-center space-y-4">
+              <h3 className="font-display text-2xl font-semibold text-[#18181B]">
+                Sign in as Nomso
+              </h3>
+              <p className="text-sm text-[#52525B] max-w-md mx-auto leading-relaxed">
+                Sign in with your Google account ({ADMIN_EMAIL}) to link your
+                OPAY bank account or Bachs payment link, manage dishes, and
+                verify supporter transfers.
+              </p>
+              <button
+                type="button"
+                onClick={handleSignIn}
+                className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-medium text-white bg-[#18181B] hover:bg-[#27272A] rounded-lg min-h-[44px]"
+              >
+                Sign in with Google
+              </button>
+              {errorMsg && (
+                <p className="text-xs text-[#B91C1C] mt-2">{errorMsg}</p>
+              )}
+            </div>
+          ) : !isNomsoAdmin ? (
+            <div className="bg-[#FAFAFA] border border-[#E4E4E7] rounded-xl p-8 space-y-4">
+              <p className="text-sm text-[#52525B]">
+                Signed in as <span className="font-medium text-[#18181B]">{user.email}</span>.
+                Creator Studio editing is restricted to the page owner ({ADMIN_EMAIL}).
+              </p>
+              <button
+                type="button"
+                onClick={() => signOut(auth)}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-[#18181B] bg-white border border-[#E4E4E7] rounded-lg hover:bg-[#F4F4F5]"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          ) : (
+            <>
+              {/* Account Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#E4E4E7]">
+                <div className="flex items-center gap-2 text-xs text-[#52525B]">
+                  <UserCheck className="w-4 h-4 text-[#15803D]" />
+                  <span>Verified owner: {user.email}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => signOut(auth)}
+                  className="inline-flex items-center gap-1.5 text-xs text-[#52525B] hover:text-[#18181B]"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+
+              {/* Studio Navigation Tabs */}
+              <div className="flex flex-wrap gap-1.5 p-1 bg-[#F4F4F5] rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('bachs');
+                    setStatusMsg(null);
+                    setErrorMsg(null);
+                  }}
+                  className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md whitespace-nowrap ${
+                    tab === 'bachs'
+                      ? 'bg-white text-[#18181B] shadow-sm'
+                      : 'text-[#52525B] hover:text-[#18181B]'
+                  }`}
+                >
+                  <Landmark className="w-3.5 h-3.5" />
+                  <span>Bachs Account</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('profile');
+                    setStatusMsg(null);
+                    setErrorMsg(null);
+                  }}
+                  className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md whitespace-nowrap ${
+                    tab === 'profile'
+                      ? 'bg-white text-[#18181B] shadow-sm'
+                      : 'text-[#52525B] hover:text-[#18181B]'
+                  }`}
+                >
+                  <span>Profile &amp; Goal</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('menu');
+                    setStatusMsg(null);
+                    setErrorMsg(null);
+                  }}
+                  className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md whitespace-nowrap ${
+                    tab === 'menu'
+                      ? 'bg-white text-[#18181B] shadow-sm'
+                      : 'text-[#52525B] hover:text-[#18181B]'
+                  }`}
+                >
+                  <Utensils className="w-3.5 h-3.5" />
+                  <span>Menu ({menuItems.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('receipts');
+                    setStatusMsg(null);
+                    setErrorMsg(null);
+                  }}
+                  className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md whitespace-nowrap ${
+                    tab === 'receipts'
+                      ? 'bg-white text-[#18181B] shadow-sm'
+                      : 'text-[#52525B] hover:text-[#18181B]'
+                  }`}
+                >
+                  <MessageSquareHeart className="w-3.5 h-3.5" />
+                  <span>Receipts ({gifts.length})</span>
+                </button>
+              </div>
+
+              {statusMsg && (
+                <div className="flex items-center gap-2 p-3 rounded-lg bg-[#F0FDF4] border border-[#BBF7D0] text-xs text-[#15803D]">
+                  <Check className="w-4 h-4 shrink-0" />
+                  <span>{statusMsg}</span>
+                </div>
+              )}
+
+              {errorMsg && (
+                <div className="flex items-center gap-2 p-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+
+              {tab === 'bachs' && (
+                <form onSubmit={handleSaveProfile} className="space-y-5">
+                  <div className="bg-[#FAFAFA] border border-[#E4E4E7] rounded-xl p-4 text-xs text-[#52525B] leading-relaxed space-y-1.5">
+                    <p className="font-medium text-[#18181B]">
+                      How direct Bachs funding works
+                    </p>
+                    <p>
+                      Paste your bank account details (such as OPAY) and/or your
+                      Bachs Payment Link from your <span className="font-mono">bachs.io</span>{' '}
+                      dashboard. Friends pay straight to you with zero middleman
+                      delay.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-[#18181B] mb-1.5">
+                        Bank Account Number
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={24}
+                        value={formProfile.bachsAccountNumber}
+                        onChange={(e) =>
+                          setFormProfile((p) => ({
+                            ...p,
+                            bachsAccountNumber: e.target.value,
+                          }))
+                        }
+                        placeholder="e.g. 0123456789"
+                        className="w-full min-h-[44px] px-3.5 py-2.5 font-mono text-sm bg-[#FAFAFA] border border-[#D4D4D8] rounded-lg focus:outline-none focus:border-[#D97706] focus:bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-[#18181B] mb-1.5">
+                        Partner Bank Name
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={formProfile.bachsBankName}
+                        onChange={(e) =>
+                          setFormProfile((p) => ({
+                            ...p,
+                            bachsBankName: e.target.value,
+                          }))
+                        }
+                        placeholder="e.g. OPAY"
+                        className="w-full min-h-[44px] px-3.5 py-2.5 text-sm bg-[#FAFAFA] border border-[#D4D4D8] rounded-lg focus:outline-none focus:border-[#D97706] focus:bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-[#18181B] mb-1.5">
+                      Account Name
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={formProfile.bachsAccountName}
+                      onChange={(e) =>
+                        setFormProfile((p) => ({
+                          ...p,
+                          bachsAccountName: e.target.value,
+                        }))
+                      }
+                      placeholder="Chinomso Obunma"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 text-sm bg-[#FAFAFA] border border-[#D4D4D8] rounded-lg focus:outline-none focus:border-[#D97706] focus:bg-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-[#18181B] mb-1.5">
+                      Bachs Payment Link (Optional — for Card / USD / Mobile Money)
+                    </label>
+                    <input
+                      type="url"
+                      maxLength={300}
+                      value={formProfile.bachsPaymentLink}
+                      onChange={(e) =>
+                        setFormProfile((p) => ({
+                          ...p,
+                          bachsPaymentLink: e.target.value,
+                        }))
+                      }
+                      placeholder="https://sandbox-checkout.bachs.io/pay/pl_6981cfe64152"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 text-sm bg-[#FAFAFA] border border-[#D4D4D8] rounded-lg focus:outline-none focus:border-[#D97706] focus:bg-white"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="w-full px-5 py-3 text-sm font-medium text-white bg-[#D97706] hover:bg-[#B45309] rounded-lg min-h-[44px]"
+                  >
+                    {saving ? 'Saving Bachs Details...' : 'Save Bachs Receiving Details'}
+                  </button>
+                </form>
+              )}
+
+              {tab === 'profile' && (
+                <form onSubmit={handleSaveProfile} className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-[#18181B] mb-1.5">
+                        Display Name
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={60}
+                        value={formProfile.displayName}
+                        onChange={(e) =>
+                          setFormProfile((p) => ({
+                            ...p,
+                            displayName: e.target.value,
+                          }))
+                        }
+                        className="w-full min-h-[44px] px-3.5 py-2.5 text-sm bg-[#FAFAFA] border border-[#D4D4D8] rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-[#18181B] mb-1.5">
+                        Location
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={formProfile.location}
+                        onChange={(e) =>
+                          setFormProfile((p) => ({
+                            ...p,
+                            location: e.target.value,
+                          }))
+                        }
+                        className="w-full min-h-[44px] px-3.5 py-2.5 text-sm bg-[#FAFAFA] border border-[#D4D4D8] rounded-lg"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-[#18181B] mb-1.5">
+                      Headline
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={140}
+                      value={formProfile.headline}
+                      onChange={(e) =>
+                        setFormProfile((p) => ({ ...p, headline: e.target.value }))
+                      }
+                      className="w-full min-h-[44px] px-3.5 py-2.5 text-sm bg-[#FAFAFA] border border-[#D4D4D8] rounded-lg"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-[#18181B] mb-1.5">
+                      Bio
+                    </label>
+                    <textarea
+                      rows={3}
+                      maxLength={500}
+                      value={formProfile.bio}
+                      onChange={(e) =>
+                        setFormProfile((p) => ({ ...p, bio: e.target.value }))
+                      }
+                      className="w-full px-3.5 py-2.5 text-sm bg-[#FAFAFA] border border-[#D4D4D8] rounded-lg"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-[#18181B] mb-1.5">
+                      Weekly Meal Goal (NGN ₦)
+                    </label>
+                    <input
+                      type="number"
+                      min={1000}
+                      value={formProfile.weeklyGoalNgn}
+                      onChange={(e) =>
+                        setFormProfile((p) => ({
+                          ...p,
+                          weeklyGoalNgn: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full min-h-[44px] px-3.5 py-2.5 font-mono text-sm bg-[#FAFAFA] border border-[#D4D4D8] rounded-lg"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="w-full px-5 py-3 text-sm font-medium text-white bg-[#18181B] hover:bg-[#27272A] rounded-lg min-h-[44px]"
+                  >
+                    {saving ? 'Saving Profile...' : 'Save Profile & Goal'}
+                  </button>
+                </form>
+              )}
+
+              {tab === 'menu' && (
+                <div className="space-y-6">
+                  {!hasFirestoreMenu && (
+                    <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <p className="text-xs text-[#92400E] leading-relaxed">
+                        Publish the 5 starter food items into Firestore so you can
+                        toggle availability and add custom dishes.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleSeedDefaultMenu}
+                        disabled={saving}
+                        className="px-4 py-2 text-xs font-medium text-white bg-[#D97706] hover:bg-[#B45309] rounded-lg whitespace-nowrap shrink-0"
+                      >
+                        Publish Starter Menu
+                      </button>
+                    </div>
+                  )}
+
+                  {hasFirestoreMenu && (
+                    <div className="divide-y divide-[#E4E4E7] border border-[#E4E4E7] rounded-xl">
+                      {menuItems.map((item) => (
+                        <div
+                          key={item.id}
+                          className="p-4 flex items-center justify-between gap-4"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-[#18181B] truncate">
+                              {item.title}
+                            </p>
+                            <p className="font-mono text-xs text-[#71717A] tabular-nums">
+                              ₦{item.priceNgn.toLocaleString()} · ${item.priceUsd} ·{' '}
+                              {item.category}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleItemAvailability(item)}
+                            className={`px-3 py-1.5 text-xs font-medium rounded-lg border whitespace-nowrap shrink-0 ${
+                              item.available
+                                ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
+                                : 'bg-[#F4F4F5] border-[#E4E4E7] text-[#52525B]'
+                            }`}
+                          >
+                            {item.available ? 'Available' : 'Paused'}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <form
+                    onSubmit={handleAddDish}
+                    className="bg-[#FAFAFA] border border-[#E4E4E7] rounded-xl p-5 space-y-4"
+                  >
+                    <h3 className="font-display text-base font-semibold text-[#18181B] flex items-center gap-2">
+                      <Plus className="w-4 h-4" />
+                      <span>Add a New Dish to Menu</span>
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={newDishTitle}
+                        onChange={(e) => setNewDishTitle(e.target.value)}
+                        placeholder="Dish name (e.g. Peppered Snail)"
+                        className="min-h-[42px] px-3 text-sm bg-white border border-[#D4D4D8] rounded-lg"
+                      />
+                      <select
+                        value={newDishCategory}
+                        onChange={(e) =>
+                          setNewDishCategory(e.target.value as MenuCategory)
+                        }
+                        className="min-h-[42px] px-3 text-sm bg-white border border-[#D4D4D8] rounded-lg"
+                      >
+                        {CATEGORIES.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <textarea
+                      rows={2}
+                      maxLength={220}
+                      value={newDishDesc}
+                      onChange={(e) => setNewDishDesc(e.target.value)}
+                      placeholder="Short description of why you love this dish..."
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#D4D4D8] rounded-lg"
+                    />
+                    <div className="grid grid-cols-3 gap-3">
+                      <input
+                        type="number"
+                        min={1000}
+                        value={newDishPriceNgn}
+                        onChange={(e) => setNewDishPriceNgn(e.target.value)}
+                        placeholder="Price NGN (min 1000)"
+                        className="min-h-[42px] px-3 font-mono text-sm bg-white border border-[#D4D4D8] rounded-lg"
+                      />
+                      <input
+                        type="number"
+                        min={0.5}
+                        step="0.5"
+                        value={newDishPriceUsd}
+                        onChange={(e) => setNewDishPriceUsd(e.target.value)}
+                        placeholder="Price USD"
+                        className="min-h-[42px] px-3 font-mono text-sm bg-white border border-[#D4D4D8] rounded-lg"
+                      />
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={newDishPrepNote}
+                        onChange={(e) => setNewDishPrepNote(e.target.value)}
+                        placeholder="Prep note"
+                        className="min-h-[42px] px-3 text-sm bg-white border border-[#D4D4D8] rounded-lg"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="px-4 py-2.5 text-sm font-medium text-white bg-[#18181B] hover:bg-[#27272A] rounded-lg"
+                    >
+                      Add Dish
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              {tab === 'receipts' && (
+                <div className="space-y-4">
+                  {gifts.length === 0 ? (
+                    <p className="text-sm text-[#71717A] py-8 text-center">
+                      No supporter meal gifts recorded in Firestore yet.
+                    </p>
+                  ) : (
+                    gifts.map((gift) => (
+                      <div
+                        key={gift.id}
+                        className="bg-[#FAFAFA] border border-[#E4E4E7] rounded-xl p-4 space-y-3"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <p className="text-sm font-medium text-[#18181B]">
+                              {gift.supporterName} ·{' '}
+                              <span className="font-mono tabular-nums">
+                                {formatCurrency(
+                                  gift.amountNgn,
+                                  gift.amountUsd,
+                                  gift.currency
+                                )}
+                              </span>
+                            </p>
+                            <p className="text-xs text-[#52525B]">
+                              {gift.dishSummary} · Ref {gift.paymentReference}
+                            </p>
+                          </div>
+                          <span
+                            className={`inline-flex items-center gap-1 text-xs font-medium ${
+                              gift.status === 'verified'
+                                ? 'text-[#15803D]'
+                                : 'text-[#B45309]'
+                            }`}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {gift.status === 'verified'
+                              ? 'Verified'
+                              : 'Pending'}
+                          </span>
+                        </div>
+
+                        {gift.note && (
+                          <p className="text-xs text-[#52525B] italic">
+                            “{gift.note}”
+                          </p>
+                        )}
+
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            maxLength={280}
+                            value={replyDrafts[gift.id] ?? gift.creatorReply}
+                            onChange={(e) =>
+                              setReplyDrafts((d) => ({
+                                ...d,
+                                [gift.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Write a quick thank-you note..."
+                            className="flex-1 min-h-[38px] px-3 text-xs bg-white border border-[#D4D4D8] rounded-lg"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleVerifyAndReply(
+                                gift,
+                                gift.status !== 'verified'
+                              )
+                            }
+                            className="px-3.5 py-2 text-xs font-medium text-white bg-[#18181B] hover:bg-[#27272A] rounded-lg whitespace-nowrap shrink-0"
+                          >
+                            {gift.status === 'verified'
+                              ? 'Save Reply'
+                              : 'Verify & Thank'}
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

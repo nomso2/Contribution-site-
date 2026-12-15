@@ -1,0 +1,167 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'obunmachinomso2@gmail.com';
+    }
+
+    function isValidCreatorProfile(data) {
+      return data.keys().hasAll([
+          'handle', 'displayName', 'headline', 'bio', 'location',
+          'weeklyGoalNgn', 'baseMealsCount', 'baseRaisedNgn',
+          'bachsPaymentLink', 'bachsAccountNumber', 'bachsBankName',
+          'bachsAccountName', 'preferredCurrency', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'handle', 'displayName', 'headline', 'bio', 'location',
+          'weeklyGoalNgn', 'baseMealsCount', 'baseRaisedNgn',
+          'bachsPaymentLink', 'bachsAccountNumber', 'bachsBankName',
+          'bachsAccountName', 'preferredCurrency', 'updatedAt'
+        ])
+        && data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 32 && data.handle.matches('^[a-z0-9_]+$')
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.headline is string && data.headline.size() >= 4 && data.headline.size() <= 140
+        && data.bio is string && data.bio.size() >= 10 && data.bio.size() <= 500
+        && data.location is string && data.location.size() >= 2 && data.location.size() <= 80
+        && data.weeklyGoalNgn is number && data.weeklyGoalNgn > 0 && data.weeklyGoalNgn <= 100000000
+        && data.baseMealsCount is number && data.baseMealsCount >= 0 && data.baseMealsCount <= 1000000
+        && data.baseRaisedNgn is number && data.baseRaisedNgn >= 0 && data.baseRaisedNgn <= 1000000000
+        && data.bachsPaymentLink is string && data.bachsPaymentLink.size() <= 300
+        && data.bachsAccountNumber is string && data.bachsAccountNumber.size() <= 24
+        && data.bachsBankName is string && data.bachsBankName.size() <= 80
+        && data.bachsAccountName is string && data.bachsAccountName.size() <= 80
+        && data.preferredCurrency in ['NGN', 'USD']
+        && data.updatedAt == request.time;
+    }
+
+    function isValidMenuItem(data) {
+      return data.keys().hasAll([
+          'title', 'category', 'description', 'priceNgn', 'priceUsd',
+          'prepNote', 'imageUrl', 'available', 'sortOrder', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'category', 'description', 'priceNgn', 'priceUsd',
+          'prepNote', 'imageUrl', 'available', 'sortOrder', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 80
+        && data.category in ['Signature', 'Grill & Sides', 'Breakfast & Malt', 'Late Night']
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 220
+        && data.priceNgn is number && data.priceNgn >= 1000
+        && data.priceUsd is number && data.priceUsd >= 0.5
+        && data.prepNote is string && data.prepNote.size() <= 80
+        && data.imageUrl is string && data.imageUrl.size() <= 300
+        && data.available is bool
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000
+        && data.updatedAt == request.time;
+    }
+
+    function isValidDishIds(list) {
+      return list is list && list.size() >= 1 && list.size() <= 10 && list[0] is string && list[0].size() <= 128;
+    }
+
+    function isValidMealGift(data) {
+      return data.keys().hasAll([
+          'supporterName', 'dishSummary', 'dishIds', 'amountNgn', 'amountUsd',
+          'currency', 'paymentMethod', 'paymentReference', 'note', 'status',
+          'creatorReply', 'cheersCount', 'senderUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'supporterName', 'dishSummary', 'dishIds', 'amountNgn', 'amountUsd',
+          'currency', 'paymentMethod', 'paymentReference', 'note', 'status',
+          'creatorReply', 'cheersCount', 'senderUid', 'createdAt', 'updatedAt'
+        ])
+        && data.supporterName is string && data.supporterName.size() >= 1 && data.supporterName.size() <= 60
+        && data.dishSummary is string && data.dishSummary.size() >= 2 && data.dishSummary.size() <= 160
+        && isValidDishIds(data.dishIds)
+        && data.amountNgn is number && data.amountNgn >= 1000
+        && data.amountUsd is number && data.amountUsd >= 0.5
+        && data.currency in ['NGN', 'USD']
+        && data.paymentMethod in ['bachs_transfer', 'bachs_link', 'bachs_checkout']
+        && data.paymentReference is string && data.paymentReference.size() >= 4 && data.paymentReference.size() <= 64 && data.paymentReference.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.note is string && data.note.size() <= 280
+        && data.status in ['pledged', 'verified']
+        && data.creatorReply is string && data.creatorReply.size() <= 280
+        && data.cheersCount is number && data.cheersCount >= 0 && data.cheersCount <= 1000000
+        && data.senderUid is string && data.senderUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    match /creators/{creatorId} {
+      allow get: if isValidId(creatorId);
+      allow list: if false;
+      allow create: if isAdmin() && isValidId(creatorId) && isValidCreatorProfile(incoming());
+      allow update: if isAdmin() && isValidId(creatorId) && isValidCreatorProfile(incoming());
+      allow delete: if isAdmin() && isValidId(creatorId);
+    }
+
+    match /menuItems/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 50);
+      allow create: if isAdmin() && isValidId(itemId) && isValidMenuItem(incoming());
+      allow update: if isAdmin() && isValidId(itemId) && isValidMenuItem(incoming());
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    match /mealGifts/{giftId} {
+      allow get: if isValidId(giftId);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 50);
+      allow create: if isValidId(giftId)
+        && isValidMealGift(incoming())
+        && incoming().createdAt == request.time
+        && incoming().cheersCount == 0
+        && incoming().creatorReply == ''
+        && (isAdmin() || incoming().status == 'pledged')
+        && (
+          incoming().senderUid == 'guest'
+          || (isSignedIn() && incoming().senderUid == request.auth.uid)
+        );
+      allow update: if isValidId(giftId)
+        && isValidMealGift(incoming())
+        && incoming().supporterName == existing().supporterName
+        && incoming().dishSummary == existing().dishSummary
+        && incoming().dishIds == existing().dishIds
+        && incoming().amountNgn == existing().amountNgn
+        && incoming().amountUsd == existing().amountUsd
+        && incoming().currency == existing().currency
+        && incoming().paymentMethod == existing().paymentMethod
+        && incoming().paymentReference == existing().paymentReference
+        && incoming().note == existing().note
+        && incoming().senderUid == existing().senderUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'creatorReply', 'updatedAt']))
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['cheersCount', 'updatedAt'])
+            && incoming().cheersCount == existing().cheersCount + 1
+          )
+        );
+      allow delete: if isAdmin() && isValidId(giftId);
+    }
+  }
+}

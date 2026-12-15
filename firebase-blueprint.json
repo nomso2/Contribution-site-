@@ -1,0 +1,247 @@
+{
+  "entities": {
+    "CreatorProfile": {
+      "title": "CreatorProfile",
+      "description": "Public storefront profile and non-secret Bachs receiving details for the creator.",
+      "type": "object",
+      "properties": {
+        "handle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "headline": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 140
+        },
+        "bio": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 500
+        },
+        "location": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "weeklyGoalNgn": {
+          "type": "number"
+        },
+        "baseMealsCount": {
+          "type": "number"
+        },
+        "baseRaisedNgn": {
+          "type": "number"
+        },
+        "bachsPaymentLink": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "bachsAccountNumber": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "bachsBankName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "bachsAccountName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "preferredCurrency": {
+          "type": "string",
+          "enum": ["NGN", "USD"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "handle",
+        "displayName",
+        "headline",
+        "bio",
+        "location",
+        "weeklyGoalNgn",
+        "baseMealsCount",
+        "baseRaisedNgn",
+        "bachsPaymentLink",
+        "bachsAccountNumber",
+        "bachsBankName",
+        "bachsAccountName",
+        "preferredCurrency",
+        "updatedAt"
+      ]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "A meal, snack, or beverage treat that supporters can buy for the creator.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Signature", "Grill & Sides", "Breakfast & Malt", "Late Night"]
+        },
+        "description": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 220
+        },
+        "priceNgn": {
+          "type": "number"
+        },
+        "priceUsd": {
+          "type": "number"
+        },
+        "prepNote": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "category",
+        "description",
+        "priceNgn",
+        "priceUsd",
+        "prepNote",
+        "imageUrl",
+        "available",
+        "sortOrder",
+        "updatedAt"
+      ]
+    },
+    "MealGift": {
+      "title": "MealGift",
+      "description": "A meal treat sent by a friend or supporter with an optional note and Bachs payment reference.",
+      "type": "object",
+      "properties": {
+        "supporterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "dishSummary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "dishIds": {
+          "type": "array"
+        },
+        "amountNgn": {
+          "type": "number"
+        },
+        "amountUsd": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["NGN", "USD"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["bachs_transfer", "bachs_link", "bachs_checkout"]
+        },
+        "paymentReference": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 280
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pledged", "verified"]
+        },
+        "creatorReply": {
+          "type": "string",
+          "maxLength": 280
+        },
+        "cheersCount": {
+          "type": "number"
+        },
+        "senderUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "supporterName",
+        "dishSummary",
+        "dishIds",
+        "amountNgn",
+        "amountUsd",
+        "currency",
+        "paymentMethod",
+        "paymentReference",
+        "note",
+        "status",
+        "creatorReply",
+        "cheersCount",
+        "senderUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/creators/{creatorId}": {
+      "schema": {
+        "$ref": "#/entities/CreatorProfile"
+      },
+      "description": "Public storefront and Bachs receiving details for the creator."
+    },
+    "/menuItems/{itemId}": {
+      "schema": {
+        "$ref": "#/entities/MenuItem"
+      },
+      "description": "Curated dishes and drinks friends can send."
+    },
+    "/mealGifts/{giftId}": {
+      "schema": {
+        "$ref": "#/entities/MealGift"
+      },
+      "description": "Public supporter wall of meal gifts and creator replies."
+    }
+  }
+}

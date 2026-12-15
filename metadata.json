@@ -1,0 +1,6 @@
+{
+  "name": "Nomso’s Table — Buy Nomso a Meal",
+  "description": "Treat Nomso to real meals, grills, and drinks with direct Bachs NGN transfers, payment links, and a live supporter meal wall.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
