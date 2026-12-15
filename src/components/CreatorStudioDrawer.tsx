@@ -151,7 +151,7 @@ export function CreatorStudioDrawer({
           formProfile.headline.trim().slice(0, 140) || 'Food Table',
         bio:
           formProfile.bio.trim().slice(0, 500) ||
-          'Pick a dish from my real cravings menu below, attach a quick note, and feel free to send to this account.',
+          'Hi Dear😊,\nPick a dish from my real cravings menu below, attach a quick note, and feel free to send to this account.',
         location: formProfile.location.trim().slice(0, 80) || 'Lagos, Nigeria',
         weeklyGoalNgn: Math.max(1000, Number(formProfile.weeklyGoalNgn) || 100000),
         baseMealsCount: 0,
@@ -490,9 +490,9 @@ export function CreatorStudioDrawer({
                 Sign in as Nomso
               </h3>
               <p className="text-sm text-[#52525B] max-w-md mx-auto leading-relaxed">
-                Sign in with your Google account ({ADMIN_EMAIL}) to link your
-                OPAY bank account or Bachs payment link, manage dishes, and
-                verify supporter transfers.
+                Sign in with the owner Google account to link your OPAY bank
+                account or Bachs payment link, manage dishes, and verify
+                supporter transfers.
               </p>
               <button
                 type="button"
@@ -509,7 +509,7 @@ export function CreatorStudioDrawer({
             <div className="bg-[#FAFAFA] border border-[#E4E4E7] rounded-xl p-8 space-y-4">
               <p className="text-sm text-[#52525B]">
                 Signed in as <span className="font-medium text-[#18181B]">{user.email}</span>.
-                Creator Studio editing is restricted to the page owner ({ADMIN_EMAIL}).
+                Creator Studio editing is restricted to the page owner.
               </p>
               <button
                 type="button"

@@ -657,8 +657,8 @@ export function TreatCheckoutDrawer({
                       </>
                     ) : (
                       <p className="leading-relaxed">
-                        Nomso hasn’t added a Bachs payment link in Creator Studio
-                        yet. You can use Bank Transfer or post a meal treat note.
+                        Nomso hasn’t added a Bachs payment link yet. You can
+                        use Bank Transfer or post a meal treat note.
                       </p>
                     )}
                   </div>

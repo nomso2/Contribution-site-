@@ -120,7 +120,13 @@ export default function App() {
             handle: String(d.handle || 'nomso'),
             displayName: String(d.displayName || 'Nomso'),
             headline: String(d.headline || DEFAULT_CREATOR_PROFILE.headline),
-            bio: String(d.bio || DEFAULT_CREATOR_PROFILE.bio),
+            bio: String(
+              !d.bio ||
+                d.bio ===
+                  'Pick a dish from my real cravings menu below, attach a quick note, and feel free to send to this account.'
+                ? DEFAULT_CREATOR_PROFILE.bio
+                : d.bio
+            ),
             location: String(d.location || 'Lagos, Nigeria'),
             weeklyGoalNgn: Number(d.weeklyGoalNgn || 100000),
             baseMealsCount: 0,
@@ -179,7 +185,10 @@ export default function App() {
               priceNgn: Number(d.priceNgn || 1000),
               priceUsd: Number(d.priceUsd || 1),
               prepNote: String(d.prepNote || ''),
-              imageUrl: String(d.imageUrl || ''),
+              imageUrl:
+                docSnap.id === 'chilled-fanta'
+                  ? '/src/assets/images/dish_fanta_chilled_1797372959229.jpg'
+                  : String(d.imageUrl || ''),
               available: Boolean(d.available),
               sortOrder: Number(d.sortOrder || 0),
             };
@@ -282,10 +291,6 @@ export default function App() {
     [gifts]
   );
   const liveMealsCount = gifts.length;
-  const goalProgressPct = Math.min(
-    100,
-    Math.round((liveRaisedNgn / Math.max(1, profile.weeklyGoalNgn)) * 100)
-  );
   const mostGiftedDish = useMemo(() => {
     if (gifts.length === 0) {
       return {
@@ -507,7 +512,7 @@ export default function App() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
             <div className="lg:col-span-5 flex flex-col justify-between py-1">
               <div className="space-y-5">
-                <h1 className="font-display text-[clamp(1.75rem,3vw,2.45rem)] font-medium leading-[1.3] tracking-tight text-[#18181B]">
+                <h1 className="font-display text-[clamp(1.75rem,3vw,2.45rem)] font-medium leading-[1.3] tracking-tight text-[#18181B] whitespace-pre-line">
                   {profile.bio}
                 </h1>
               </div>
@@ -551,35 +556,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* Full-Width 4-Column Live Table Strip */}
-          <div className="mt-10 pt-8 border-t border-[#E4E4E7] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
-            <div className="space-y-2">
-              <div className="flex items-baseline justify-between gap-2">
-                <p className="font-display text-2xl font-semibold text-[#18181B] tabular-nums">
-                  {formatCurrency(
-                    liveRaisedNgn,
-                    Math.round(liveRaisedNgn / 1500),
-                    currency
-                  )}
-                </p>
-                <span className="font-mono text-xs text-[#71717A] tabular-nums">
-                  {goalProgressPct}% of{' '}
-                  {formatCurrency(
-                    profile.weeklyGoalNgn,
-                    Math.round(profile.weeklyGoalNgn / 1500),
-                    currency
-                  )}
-                </span>
-              </div>
-              <div className="w-full h-1.5 bg-[#E4E4E7] rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-[#D97706] rounded-full transition-all duration-300"
-                  style={{ width: `${goalProgressPct}%` }}
-                />
-              </div>
-              <p className="text-xs text-[#52525B]">Weekly Meal Fuel Goal</p>
-            </div>
-
+          {/* Full-Width 3-Column Live Table Strip */}
+          <div className="mt-10 pt-8 border-t border-[#E4E4E7] grid grid-cols-1 sm:grid-cols-3 gap-8">
             <div className="space-y-1">
               <p className="font-display text-2xl font-semibold text-[#18181B] tabular-nums">
                 {liveMealsCount} Meals
@@ -587,8 +565,13 @@ export default function App() {
               <p className="text-sm font-medium text-[#18181B]">
                 Sent by Friends
               </p>
-              <p className="text-xs text-[#71717A]">
-                Live community tally on the table
+              <p className="text-xs text-[#71717A] font-mono tabular-nums">
+                {formatCurrency(
+                  liveRaisedNgn,
+                  Math.round(liveRaisedNgn / 1500),
+                  currency
+                )}{' '}
+                total received live
               </p>
             </div>
 
