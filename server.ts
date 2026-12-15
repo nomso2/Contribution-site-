@@ -10,77 +10,122 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 
+import fs from 'fs';
+
+const firebaseConfigPath = path.resolve(__dirname, 'firebase-applet-config.json');
+const firebaseApiKey = fs.existsSync(firebaseConfigPath)
+  ? (JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf-8')) as { apiKey?: string }).apiKey || ''
+  : '';
+const ADMIN_EMAIL = 'obunmachinomso2@gmail.com';
+
+async function verifyAdminToken(authHeader: string | undefined): Promise<boolean> {
+  if (!authHeader?.startsWith('Bearer ') || !firebaseApiKey) return false;
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken) return false;
+  try {
+    const resp = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    if (!resp.ok) return false;
+    const data = (await resp.json()) as {
+      users?: { email?: string; emailVerified?: boolean }[];
+    };
+    const user = data.users?.[0];
+    return Boolean(user?.emailVerified && user.email === ADMIN_EMAIL);
+  } catch {
+    return false;
+  }
+}
+
 async function createServer() {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
 
   app.get('/api/bachs/status', (_req, res) => {
+    const key = process.env.BACHS_SECRET_KEY?.trim() || '';
     res.json({
-      hostedCheckoutAvailable: Boolean(process.env.BACHS_SECRET_KEY?.trim()),
+      configured: Boolean(key),
+      mode: key.startsWith('sk_sandbox_') ? 'sandbox' : 'live',
     });
   });
 
-  app.post('/api/bachs/checkout', async (req, res) => {
+  app.get('/api/bachs/payments', async (req, res) => {
+    const isAdmin = await verifyAdminToken(req.headers.authorization);
+    if (!isAdmin) {
+      res.status(401).json({ error: 'Admin Google sign-in required.' });
+      return;
+    }
+
     const secretKey = process.env.BACHS_SECRET_KEY?.trim();
     if (!secretKey) {
       res.status(200).json({
         configured: false,
-        message:
-          'Server BACHS_SECRET_KEY is not configured. Use Nomso’s Bachs Payment Link or direct NGN Virtual Account transfer.',
+        payments: [],
+        message: 'Add BACHS_SECRET_KEY in Render or AI Studio Secrets to sync Bachs payments automatically.',
       });
       return;
     }
 
-    const { amount, currency, reference, supporterName, dishSummary } = req.body ?? {};
-    const parsedAmount = Number(amount);
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      res.status(400).json({ error: 'Invalid meal amount.' });
-      return;
-    }
-
-    const validCurrency = currency === 'USD' ? 'USD' : 'NGN';
-    const appUrl = (process.env.APP_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
+    const baseUrl = secretKey.startsWith('sk_sandbox_')
+      ? 'https://sandbox-api.bachs.io'
+      : 'https://api.bachs.io';
 
     try {
-      const response = await fetch('https://api.bachs.io/v1/checkout/sessions', {
-        method: 'POST',
+      const response = await fetch(`${baseUrl}/v1/payments?limit=25`, {
         headers: {
-          'Content-Type': 'application/json',
           Authorization: `Bearer ${secretKey}`,
+          'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          amount: Math.round(parsedAmount * 100),
-          currency: validCurrency,
-          reference: String(reference || `NOMSO-${Date.now()}`).slice(0, 64),
-          description: `${String(dishSummary || 'Meal treat for Nomso').slice(0, 120)} — from ${String(supporterName || 'A Friend').slice(0, 50)}`,
-          success_url: `${appUrl}/?treat_ref=${encodeURIComponent(String(reference || ''))}`,
-          cancel_url: appUrl,
-        }),
       });
-
       const payload = (await response.json()) as {
-        url?: string;
-        data?: { checkout_url?: string; url?: string };
+        data?: Array<Record<string, unknown>>;
+        payments?: Array<Record<string, unknown>>;
         message?: string;
       };
 
-      const checkoutUrl =
-        payload.url || payload.data?.checkout_url || payload.data?.url;
-
-      if (!response.ok || !checkoutUrl) {
+      if (!response.ok) {
         res.status(502).json({
           configured: true,
-          error: payload.message || 'Unable to create Bachs checkout session.',
+          error: payload.message || 'Unable to fetch payments from Bachs API.',
         });
         return;
       }
 
-      res.json({ configured: true, checkoutUrl });
+      const rawList = Array.isArray(payload.data)
+        ? payload.data
+        : Array.isArray(payload.payments)
+          ? payload.payments
+          : [];
+
+      const payments = rawList.map((item) => {
+        const rawAmount = Number(item.amount || 0);
+        const amountNgn = rawAmount >= 100000 ? Math.round(rawAmount / 100) : Math.round(rawAmount);
+        const customer = (item.customer as Record<string, unknown> | undefined) || {};
+        return {
+          id: String(item.id || ''),
+          reference: String(item.reference || item.id || `BACHS_${Date.now()}`),
+          status: String(item.status || 'unknown'),
+          currency: String(item.currency || 'NGN').toUpperCase(),
+          amountNgn,
+          supporterName: String(
+            customer.name || customer.email || item.customer_name || item.customer_email || 'Bachs Supporter'
+          ).slice(0, 60),
+          description: String(item.description || 'Bachs Payment Link').slice(0, 160),
+          createdAt: String(item.created_at || item.createdAt || ''),
+        };
+      });
+
+      res.json({ configured: true, payments });
     } catch (error) {
-      console.error('Bachs checkout request failed:', error);
+      console.error('Bachs payments sync failed:', error);
       res.status(502).json({
         configured: true,
-        error: 'Network error reaching Bachs checkout API.',
+        error: 'Network error reaching Bachs API.',
       });
     }
   });

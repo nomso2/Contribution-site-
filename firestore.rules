@@ -69,10 +69,10 @@ service cloud.firestore {
           'prepNote', 'imageUrl', 'available', 'sortOrder', 'updatedAt'
         ])
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 80
-        && data.category in ['Signature', 'Grill & Sides', 'Breakfast & Malt', 'Late Night']
+        && data.category in ['Signature', 'Grill & Sides', 'Breakfast & Malt', 'Late Night', 'Drinks']
         && data.description is string && data.description.size() >= 5 && data.description.size() <= 220
-        && data.priceNgn is number && data.priceNgn >= 1000
-        && data.priceUsd is number && data.priceUsd >= 0.5
+        && data.priceNgn is number && data.priceNgn >= 500
+        && data.priceUsd is number && data.priceUsd >= 0.3
         && data.prepNote is string && data.prepNote.size() <= 80
         && data.imageUrl is string && data.imageUrl.size() <= 300
         && data.available is bool

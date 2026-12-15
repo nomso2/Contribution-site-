@@ -94,7 +94,7 @@
         },
         "category": {
           "type": "string",
-          "enum": ["Signature", "Grill & Sides", "Breakfast & Malt", "Late Night"]
+          "enum": ["Signature", "Grill & Sides", "Breakfast & Malt", "Late Night", "Drinks"]
         },
         "description": {
           "type": "string",

@@ -9,7 +9,6 @@ import {
   AlertCircle,
   Landmark,
   Link2,
-  CreditCard,
 } from 'lucide-react';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db, OperationType, handleFirestoreError } from '../lib/firebase';
@@ -32,14 +31,13 @@ interface TreatCheckoutDrawerProps {
   customAmountNgn: number;
   currency: CurrencyCode;
   profile: CreatorProfile;
-  hostedCheckoutAvailable: boolean;
   onUpdateQty: (itemId: string, delta: number) => void;
   onSetCustomAmount: (amountNgn: number) => void;
   onClearCustomAmount: () => void;
   onSuccessComplete: () => void;
 }
 
-type PaymentMethodTab = 'bachs_transfer' | 'bachs_link' | 'bachs_checkout';
+type PaymentMethodTab = 'bachs_transfer' | 'bachs_link';
 
 function generateGiftId(): string {
   const randomPart = Math.random().toString(36).slice(2, 8).toUpperCase();
@@ -57,7 +55,6 @@ export function TreatCheckoutDrawer({
   customAmountNgn,
   currency,
   profile,
-  hostedCheckoutAvailable,
   onUpdateQty,
   onSetCustomAmount,
   onClearCustomAmount,
@@ -102,11 +99,9 @@ export function TreatCheckoutDrawer({
         setPaymentMethod('bachs_transfer');
       } else if (profile.bachsPaymentLink) {
         setPaymentMethod('bachs_link');
-      } else if (hostedCheckoutAvailable) {
-        setPaymentMethod('bachs_checkout');
       }
     }
-  }, [open, profile.bachsAccountNumber, profile.bachsPaymentLink, hostedCheckoutAvailable]);
+  }, [open, profile.bachsAccountNumber, profile.bachsPaymentLink]);
 
   if (!open) return null;
 
@@ -167,42 +162,6 @@ export function TreatCheckoutDrawer({
 
     setSubmitting(true);
     try {
-      let checkoutRedirectUrl: string | null = null;
-
-      if (paymentMethod === 'bachs_checkout') {
-        const resp = await fetch('/api/bachs/checkout', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            amount: currency === 'USD' ? totalUsd : totalNgn,
-            currency,
-            reference: safeRef,
-            supporterName: cleanName,
-            dishSummary,
-          }),
-        });
-        const data = (await resp.json()) as {
-          configured?: boolean;
-          checkoutUrl?: string;
-          error?: string;
-          message?: string;
-        };
-        if (!data.configured) {
-          setErrorMsg(
-            data.message ||
-              'Hosted checkout key is not configured. Please switch to Bachs Bank Transfer or Payment Link.'
-          );
-          setSubmitting(false);
-          return;
-        }
-        if (data.error || !data.checkoutUrl) {
-          setErrorMsg(data.error || 'Could not start Bachs checkout session.');
-          setSubmitting(false);
-          return;
-        }
-        checkoutRedirectUrl = data.checkoutUrl;
-      }
-
       const senderUid = auth.currentUser?.uid || 'guest';
       const payload = {
         supporterName: cleanName,
@@ -227,11 +186,6 @@ export function TreatCheckoutDrawer({
         await setDoc(doc(db, 'mealGifts', giftId), payload);
       } catch (fsErr) {
         handleFirestoreError(fsErr, OperationType.CREATE, path);
-      }
-
-      if (checkoutRedirectUrl) {
-        window.location.assign(checkoutRedirectUrl);
-        return;
       }
 
       setReceipt({
@@ -492,18 +446,25 @@ export function TreatCheckoutDrawer({
               </div>
 
               {/* Subtotal */}
-              <div className="flex items-baseline justify-between">
-                <span className="text-sm font-medium text-[#52525B]">Total Treat</span>
-                <div className="text-right">
-                  <p className="font-display text-2xl font-semibold text-[#18181B] tabular-nums">
-                    {formatCurrency(totalNgn, totalUsd, currency)}
-                  </p>
-                  <p className="font-mono text-xs text-[#71717A] tabular-nums">
-                    {currency === 'NGN'
-                      ? `≈ $${totalUsd.toFixed(2)} USD`
-                      : `≈ ₦${Math.round(totalNgn).toLocaleString('en-NG')}`}
-                  </p>
+              <div className="space-y-2">
+                <div className="flex items-baseline justify-between">
+                  <span className="text-sm font-medium text-[#52525B]">Total Treat</span>
+                  <div className="text-right">
+                    <p className="font-display text-2xl font-semibold text-[#18181B] tabular-nums">
+                      {formatCurrency(totalNgn, totalUsd, currency)}
+                    </p>
+                    <p className="font-mono text-xs text-[#71717A] tabular-nums">
+                      {currency === 'NGN'
+                        ? `≈ $${totalUsd.toFixed(2)} USD`
+                        : `≈ ₦${Math.round(totalNgn).toLocaleString('en-NG')}`}
+                    </p>
+                  </div>
                 </div>
+                {totalNgn > 0 && totalNgn < 1000 && (
+                  <p className="text-xs text-[#B45309] bg-[#FFFBEB] border border-[#FDE68A] rounded-lg px-3 py-2">
+                    Minimum treat transfer is ₦1,000 — tap <strong>+</strong> to add another drink or pair with a meal.
+                  </p>
+                )}
               </div>
 
               {/* Supporter Name & Note */}
@@ -556,7 +517,7 @@ export function TreatCheckoutDrawer({
                   Send Directly to Nomso’s Account
                 </span>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => setPaymentMethod('bachs_transfer')}
@@ -581,19 +542,6 @@ export function TreatCheckoutDrawer({
                   >
                     <Link2 className="w-4 h-4" />
                     <span className="whitespace-nowrap">Bachs Link</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setPaymentMethod('bachs_checkout')}
-                    className={`px-3 py-2.5 rounded-lg border text-xs font-medium flex flex-col items-center gap-1.5 transition-colors ${
-                      paymentMethod === 'bachs_checkout'
-                        ? 'border-[#D97706] bg-[#FFFBEB] text-[#92400E]'
-                        : 'border-[#E4E4E7] bg-white text-[#52525B] hover:text-[#18181B]'
-                    }`}
-                  >
-                    <CreditCard className="w-4 h-4" />
-                    <span className="whitespace-nowrap">Card / Checkout</span>
                   </button>
                 </div>
 
@@ -716,13 +664,6 @@ export function TreatCheckoutDrawer({
                   </div>
                 )}
 
-                {paymentMethod === 'bachs_checkout' && (
-                  <div className="bg-[#FAFAFA] border border-[#E4E4E7] rounded-xl p-4 text-xs text-[#52525B] leading-relaxed">
-                    {hostedCheckoutAvailable
-                      ? 'Redirects directly to Bachs Hosted Checkout for card, Naira transfer, mobile money, or stablecoin settlement.'
-                      : 'Hosted API checkout requires BACHS_SECRET_KEY on the server. Use Bachs Bank Transfer or Bachs Link for instant direct settlement.'}
-                  </div>
-                )}
               </div>
 
               {errorMsg && (
@@ -741,9 +682,7 @@ export function TreatCheckoutDrawer({
                   ? 'Posting Treat...'
                   : paymentMethod === 'bachs_transfer'
                     ? `I’ve Sent ${formatCurrency(totalNgn, totalUsd, currency)} · Post to Wall`
-                    : paymentMethod === 'bachs_link'
-                      ? `Post Treat & Open Bachs Link`
-                      : `Pay ${formatCurrency(totalNgn, totalUsd, currency)} via Bachs`}
+                    : `Post Treat & Open Bachs Link`}
               </button>
             </form>
           )}

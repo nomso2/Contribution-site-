@@ -27,6 +27,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import {
+  ADMIN_EMAIL,
   auth,
   db,
   OperationType,
@@ -58,6 +59,7 @@ const CATEGORY_FILTERS: CategoryFilter[] = [
   'Grill & Sides',
   'Breakfast & Malt',
   'Late Night',
+  'Drinks',
 ];
 
 const QUICK_CUSTOM_AMOUNTS = [1000, 2500, 5000];
@@ -80,20 +82,22 @@ export default function App() {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [studioOpen, setStudioOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [hostedCheckoutAvailable, setHostedCheckoutAvailable] = useState(false);
   const [copiedAccount, setCopiedAccount] = useState(false);
   const [cheeredIds, setCheeredIds] = useState<Record<string, boolean>>({});
 
-  // Check optional server-side Bachs checkout availability
+  const isNomsoAdmin =
+    Boolean(user?.emailVerified) && user?.email === ADMIN_EMAIL;
+
+  // Private Creator Studio access via ?studio=1 or #studio / #creator
   useEffect(() => {
-    fetch('/api/bachs/status')
-      .then((res) => (res.ok ? res.json() : { hostedCheckoutAvailable: false }))
-      .then((data: { hostedCheckoutAvailable?: boolean }) => {
-        setHostedCheckoutAvailable(Boolean(data.hostedCheckoutAvailable));
-      })
-      .catch(() => {
-        setHostedCheckoutAvailable(false);
-      });
+    const params = new URLSearchParams(window.location.search);
+    if (
+      params.get('studio') === '1' ||
+      window.location.hash === '#studio' ||
+      window.location.hash === '#creator'
+    ) {
+      setStudioOpen(true);
+    }
   }, []);
 
   // Auth listener
@@ -180,7 +184,14 @@ export default function App() {
               sortOrder: Number(d.sortOrder || 0),
             };
           });
-          setMenuItems(loaded);
+          const loadedIds = new Set(loaded.map((item) => item.id));
+          const missingDefaults = DEFAULT_MENU_ITEMS.filter(
+            (item) => !loadedIds.has(item.id)
+          );
+          const merged = [...loaded, ...missingDefaults].sort(
+            (a, b) => a.sortOrder - b.sortOrder
+          );
+          setMenuItems(merged);
         }
       },
       (error) => {
@@ -401,13 +412,15 @@ export default function App() {
             >
               Bachs Direct
             </a>
-            <button
-              type="button"
-              onClick={() => setStudioOpen(true)}
-              className="hover:text-[#18181B] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-            >
-              Creator Studio
-            </button>
+            {isNomsoAdmin && (
+              <button
+                type="button"
+                onClick={() => setStudioOpen(true)}
+                className="hover:text-[#18181B] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+              >
+                Creator Studio
+              </button>
+            )}
           </nav>
 
           <div className="flex items-center gap-3 shrink-0">
@@ -460,16 +473,18 @@ export default function App() {
             >
               Bachs Direct
             </a>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                setStudioOpen(true);
-              }}
-              className="block w-full text-left py-2 text-sm font-medium text-[#18181B]"
-            >
-              Creator Studio
-            </button>
+            {isNomsoAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setStudioOpen(true);
+                }}
+                className="block w-full text-left py-2 text-sm font-medium text-[#18181B]"
+              >
+                Creator Studio
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -589,7 +604,7 @@ export default function App() {
                   ? `${profile.bachsBankName || 'OPAY'} · ${profile.bachsAccountNumber}`
                   : profile.bachsPaymentLink
                     ? 'Food Table payment link active'
-                    : 'Connect account in Creator Studio'}
+                    : 'Direct transfer ready'}
               </p>
             </div>
 
@@ -1000,19 +1015,24 @@ export default function App() {
                 or Bachs payment link—supporting local bank transfers, cards,
                 and USD.
               </p>
-              <div className="pt-2">
+              <div className="pt-2 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setStudioOpen(true)}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-[#18181B] bg-[#F4F4F5] hover:bg-[#E4E4E7] rounded-lg transition-colors min-h-[42px]"
+                  onClick={() => setCheckoutOpen(true)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#18181B] hover:bg-[#27272A] rounded-lg transition-colors min-h-[42px]"
                 >
                   <Landmark className="w-4 h-4" />
-                  <span>
-                    {hasBachsConfigured
-                      ? 'Update Payout Details in Creator Studio'
-                      : 'Connect Your Account Now'}
-                  </span>
+                  <span>Send a Meal Treat</span>
                 </button>
+                {isNomsoAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setStudioOpen(true)}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-[#18181B] bg-[#F4F4F5] hover:bg-[#E4E4E7] rounded-lg transition-colors min-h-[42px]"
+                  >
+                    <span>Update Payout Details</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1082,9 +1102,9 @@ export default function App() {
                     )}
                   </button>
                 </div>
-              ) : (
+              ) : isNomsoAdmin ? (
                 <p className="pt-4 border-t border-[#E4E4E7] text-xs text-[#71717A] leading-relaxed">
-                  Optional: Sign in to{' '}
+                  Open{' '}
                   <button
                     type="button"
                     onClick={() => setStudioOpen(true)}
@@ -1092,10 +1112,9 @@ export default function App() {
                   >
                     Creator Studio
                   </button>{' '}
-                  to also display a bank account number or switch to your live
-                  checkout URL anytime.
+                  to display a bank account number or update your checkout URL.
                 </p>
-              )}
+              ) : null}
             </div>
           </div>
         </section>
@@ -1122,13 +1141,15 @@ export default function App() {
             <a href="#bachs" className="hover:text-[#18181B]">
               Bachs Direct
             </a>
-            <button
-              type="button"
-              onClick={() => setStudioOpen(true)}
-              className="hover:text-[#18181B]"
-            >
-              Creator Studio
-            </button>
+            {isNomsoAdmin && (
+              <button
+                type="button"
+                onClick={() => setStudioOpen(true)}
+                className="hover:text-[#18181B]"
+              >
+                Creator Studio
+              </button>
+            )}
             <span>Direct settlement via Bachs</span>
           </div>
         </div>
@@ -1142,7 +1163,6 @@ export default function App() {
         customAmountNgn={customAmountNgn}
         currency={currency}
         profile={profile}
-        hostedCheckoutAvailable={hostedCheckoutAvailable}
         onUpdateQty={handleUpdateQty}
         onSetCustomAmount={(amt) => setCustomAmountNgn(amt)}
         onClearCustomAmount={() => setCustomAmountNgn(0)}

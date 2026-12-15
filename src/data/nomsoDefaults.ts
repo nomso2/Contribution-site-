@@ -2,7 +2,8 @@ export type MenuCategory =
   | 'Signature'
   | 'Grill & Sides'
   | 'Breakfast & Malt'
-  | 'Late Night';
+  | 'Late Night'
+  | 'Drinks';
 
 export type CurrencyCode = 'NGN' | 'USD';
 
@@ -137,6 +138,58 @@ export const DEFAULT_MENU_ITEMS: MenuItem[] = [
     imageUrl: '/src/assets/images/dish_akara_pap_malt_1797368123016.jpg',
     available: true,
     sortOrder: 5,
+  },
+  {
+    id: 'fried-rice-chicken',
+    title: 'Fried Rice & Chicken',
+    category: 'Signature',
+    description:
+      'Nigerian-style spiced vegetable fried rice with diced liver, sweet corn, and golden grilled peppered chicken.',
+    priceNgn: 5000,
+    priceUsd: 3.5,
+    prepNote: 'Fresh wok batch · Grilled chicken',
+    imageUrl: '/src/assets/images/dish_fried_rice_chicken_1797371771193.jpg',
+    available: true,
+    sortOrder: 6,
+  },
+  {
+    id: 'spaghetti-chicken',
+    title: 'Spaghetti & Chicken',
+    category: 'Signature',
+    description:
+      'Rich Nigerian jollof stir-fried spaghetti with bell peppers and onions topped with crispy seasoned chicken.',
+    priceNgn: 4000,
+    priceUsd: 2.75,
+    prepNote: 'Saucy stir-fry · Crispy chicken',
+    imageUrl: '/src/assets/images/dish_spaghetti_chicken_1797371772896.jpg',
+    available: true,
+    sortOrder: 7,
+  },
+  {
+    id: 'chilled-fanta',
+    title: 'Fanta',
+    category: 'Drinks',
+    description:
+      'Ice-cold sparkling orange Fanta to pair with any hot plate of jollof, fried rice, or suya.',
+    priceNgn: 500,
+    priceUsd: 0.4,
+    prepNote: 'Chilled drink · Add-on or pair',
+    imageUrl: '/src/assets/images/dish_chilled_fanta_1797371774330.jpg',
+    available: true,
+    sortOrder: 8,
+  },
+  {
+    id: 'table-water',
+    title: 'Table Water',
+    category: 'Drinks',
+    description:
+      'Chilled bottled still table water to keep things refreshed alongside any Nigerian meal.',
+    priceNgn: 500,
+    priceUsd: 0.4,
+    prepNote: 'Chilled bottle · Hydration',
+    imageUrl: '/src/assets/images/dish_table_water_1797371774244.jpg',
+    available: true,
+    sortOrder: 9,
   },
 ];
 

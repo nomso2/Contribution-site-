@@ -10,12 +10,15 @@ import {
   Utensils,
   MessageSquareHeart,
   UserCheck,
+  Trash2,
+  RefreshCw,
 } from 'lucide-react';
 import { signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   doc,
   setDoc,
   updateDoc,
+  deleteDoc,
   serverTimestamp,
   writeBatch,
 } from 'firebase/firestore';
@@ -54,6 +57,7 @@ const CATEGORIES: MenuCategory[] = [
   'Grill & Sides',
   'Breakfast & Malt',
   'Late Night',
+  'Drinks',
 ];
 
 export function CreatorStudioDrawer({
@@ -82,6 +86,13 @@ export function CreatorStudioDrawer({
   const [newDishPriceNgn, setNewDishPriceNgn] = useState('7000');
   const [newDishPriceUsd, setNewDishPriceUsd] = useState('5');
   const [newDishPrepNote, setNewDishPrepNote] = useState('Chef pick');
+
+  // Manual verified payment recorder
+  const [recSupporter, setRecSupporter] = useState('');
+  const [recAmountNgn, setRecAmountNgn] = useState('1000');
+  const [recDishSummary, setRecDishSummary] = useState('OPAY Direct Transfer');
+  const [recMethod, setRecMethod] = useState<'bachs_transfer' | 'bachs_link'>('bachs_transfer');
+  const [recNote, setRecNote] = useState('');
 
   useEffect(() => {
     setFormProfile(profile);
@@ -228,8 +239,8 @@ export function CreatorStudioDrawer({
 
     const cleanTitle = newDishTitle.trim().slice(0, 80);
     const cleanDesc = newDishDesc.trim().slice(0, 220);
-    const ngn = Math.max(1000, Number(newDishPriceNgn) || 1000);
-    const usd = Math.max(0.5, Number(newDishPriceUsd) || 1);
+    const ngn = Math.max(500, Number(newDishPriceNgn) || 500);
+    const usd = Math.max(0.3, Number(newDishPriceUsd) || 0.4);
 
     if (cleanTitle.length < 2 || cleanDesc.length < 5) {
       setErrorMsg('Enter a dish title and short appetizing description.');
@@ -281,6 +292,160 @@ export function CreatorStudioDrawer({
       setStatusMsg(`Updated receipt ${gift.paymentReference}.`);
     } catch (fsErr) {
       handleFirestoreError(fsErr, OperationType.UPDATE, `mealGifts/${gift.id}`);
+    }
+  };
+
+  const handleDeleteReceipt = async (gift: MealGift) => {
+    setErrorMsg(null);
+    try {
+      await deleteDoc(doc(db, 'mealGifts', gift.id));
+      setStatusMsg(`Removed entry ${gift.paymentReference}.`);
+    } catch (fsErr) {
+      handleFirestoreError(fsErr, OperationType.DELETE, `mealGifts/${gift.id}`);
+    }
+  };
+
+  const handleRecordVerifiedPayment = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setStatusMsg(null);
+
+    const cleanName = recSupporter.trim().slice(0, 60);
+    const ngn = Math.round(Number(recAmountNgn));
+    if (!cleanName) {
+      setErrorMsg('Enter the sender name to record this payment.');
+      return;
+    }
+    if (!Number.isFinite(ngn) || ngn < 1000) {
+      setErrorMsg('Minimum recorded payment amount is ₦1,000.');
+      return;
+    }
+
+    const giftId = `gift_${Date.now()}_${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+    const ref = `VER-${Math.floor(1000 + Math.random() * 9000)}`;
+    const usd = Number(Math.max(0.5, Math.round((ngn / 1500) * 100) / 100).toFixed(2));
+    const dishLabel = recDishSummary.trim().slice(0, 160) || 'Meal Treat';
+
+    setSaving(true);
+    try {
+      try {
+        await setDoc(doc(db, 'mealGifts', giftId), {
+          supporterName: cleanName,
+          dishSummary: dishLabel,
+          dishIds: ['custom_treat'],
+          amountNgn: ngn,
+          amountUsd: usd,
+          currency: 'NGN',
+          paymentMethod: recMethod,
+          paymentReference: ref,
+          note: recNote.trim().slice(0, 280),
+          status: 'verified',
+          creatorReply: '',
+          cheersCount: 0,
+          senderUid: user?.uid || 'guest',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (fsErr) {
+        handleFirestoreError(fsErr, OperationType.CREATE, `mealGifts/${giftId}`);
+      }
+      setRecSupporter('');
+      setRecNote('');
+      setRecAmountNgn('1000');
+      setStatusMsg(`Recorded verified ₦${ngn.toLocaleString('en-NG')} payment from ${cleanName}.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to record payment.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSyncFromBachs = async () => {
+    if (!user) return;
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setSaving(true);
+    try {
+      const idToken = await user.getIdToken();
+      const resp = await fetch('/api/bachs/payments', {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const data = (await resp.json()) as {
+        configured?: boolean;
+        message?: string;
+        error?: string;
+        payments?: Array<{
+          id: string;
+          reference: string;
+          status: string;
+          currency: string;
+          amountNgn: number;
+          supporterName: string;
+          description: string;
+        }>;
+      };
+
+      if (!data.configured) {
+        setErrorMsg(
+          data.message ||
+            'Add BACHS_SECRET_KEY in Render or AI Studio Secrets to sync Bachs payments.'
+        );
+        return;
+      }
+      if (!resp.ok || data.error) {
+        setErrorMsg(data.error || 'Could not fetch payments from Bachs.');
+        return;
+      }
+
+      const existingRefs = new Set(gifts.map((g) => g.paymentReference));
+      const succeeded = (data.payments || []).filter((p) => {
+        const s = p.status.toLowerCase();
+        return (
+          (s === 'succeeded' || s === 'paid' || s === 'completed' || s === 'success') &&
+          p.amountNgn >= 1000
+        );
+      });
+
+      let importedCount = 0;
+      for (const p of succeeded) {
+        const cleanRef =
+          p.reference.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || `BACHS_${Date.now()}`;
+        if (existingRefs.has(cleanRef)) continue;
+        const giftId = `bachs_${cleanRef.slice(0, 40)}_${Date.now().toString(36)}`;
+        const usd = Number(
+          Math.max(0.5, Math.round((p.amountNgn / 1500) * 100) / 100).toFixed(2)
+        );
+        await setDoc(doc(db, 'mealGifts', giftId), {
+          supporterName: p.supporterName || 'Bachs Supporter',
+          dishSummary: p.description || 'Bachs Payment',
+          dishIds: ['custom_treat'],
+          amountNgn: p.amountNgn,
+          amountUsd: usd,
+          currency: p.currency === 'USD' ? 'USD' : 'NGN',
+          paymentMethod: 'bachs_link',
+          paymentReference: cleanRef,
+          note: '',
+          status: 'verified',
+          creatorReply: '',
+          cheersCount: 0,
+          senderUid: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        importedCount += 1;
+      }
+
+      setStatusMsg(
+        importedCount > 0
+          ? `Synced ${importedCount} verified Bachs ${importedCount === 1 ? 'payment' : 'payments'} to your front-end total.`
+          : 'Bachs is up to date — no new paid transactions to import.'
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to sync from Bachs.'
+      );
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -654,22 +819,21 @@ export function CreatorStudioDrawer({
 
               {tab === 'menu' && (
                 <div className="space-y-6">
-                  {!hasFirestoreMenu && (
-                    <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <p className="text-xs text-[#92400E] leading-relaxed">
-                        Publish the 5 starter food items into Firestore so you can
-                        toggle availability and add custom dishes.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={handleSeedDefaultMenu}
-                        disabled={saving}
-                        className="px-4 py-2 text-xs font-medium text-white bg-[#D97706] hover:bg-[#B45309] rounded-lg whitespace-nowrap shrink-0"
-                      >
-                        Publish Starter Menu
-                      </button>
-                    </div>
-                  )}
+                  <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <p className="text-xs text-[#92400E] leading-relaxed">
+                      {hasFirestoreMenu
+                        ? 'Sync all 9 default menu dishes & drinks (including Fried Rice, Spaghetti, Fanta, and Table Water) to Firestore.'
+                        : 'Publish the 9 starter food & drink items into Firestore so you can toggle availability anytime.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleSeedDefaultMenu}
+                      disabled={saving}
+                      className="px-4 py-2 text-xs font-medium text-white bg-[#D97706] hover:bg-[#B45309] rounded-lg whitespace-nowrap shrink-0"
+                    >
+                      {hasFirestoreMenu ? 'Sync Default Menu' : 'Publish Starter Menu'}
+                    </button>
+                  </div>
 
                   {hasFirestoreMenu && (
                     <div className="divide-y divide-[#E4E4E7] border border-[#E4E4E7] rounded-xl">
@@ -745,16 +909,16 @@ export function CreatorStudioDrawer({
                     <div className="grid grid-cols-3 gap-3">
                       <input
                         type="number"
-                        min={1000}
+                        min={500}
                         value={newDishPriceNgn}
                         onChange={(e) => setNewDishPriceNgn(e.target.value)}
-                        placeholder="Price NGN (min 1000)"
+                        placeholder="Price NGN (min 500)"
                         className="min-h-[42px] px-3 font-mono text-sm bg-white border border-[#D4D4D8] rounded-lg"
                       />
                       <input
                         type="number"
-                        min={0.5}
-                        step="0.5"
+                        min={0.3}
+                        step="0.1"
                         value={newDishPriceUsd}
                         onChange={(e) => setNewDishPriceUsd(e.target.value)}
                         placeholder="Price USD"
@@ -781,7 +945,118 @@ export function CreatorStudioDrawer({
               )}
 
               {tab === 'receipts' && (
-                <div className="space-y-4">
+                <div className="space-y-5">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="bg-[#F0FDF4] border border-[#BBF7D0] rounded-xl p-3.5">
+                      <p className="text-[11px] text-[#15803D] font-medium">
+                        Verified Payments
+                      </p>
+                      <p className="font-mono text-lg font-semibold text-[#18181B] tabular-nums mt-0.5">
+                        ₦
+                        {gifts
+                          .filter((g) => g.status === 'verified')
+                          .reduce((s, g) => s + g.amountNgn, 0)
+                          .toLocaleString('en-NG')}
+                      </p>
+                    </div>
+                    <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-xl p-3.5">
+                      <p className="text-[11px] text-[#B45309] font-medium">
+                        Pending Verification
+                      </p>
+                      <p className="font-mono text-lg font-semibold text-[#18181B] tabular-nums mt-0.5">
+                        ₦
+                        {gifts
+                          .filter((g) => g.status !== 'verified')
+                          .reduce((s, g) => s + g.amountNgn, 0)
+                          .toLocaleString('en-NG')}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 bg-[#FAFAFA] border border-[#E4E4E7] rounded-xl p-3.5">
+                    <p className="text-xs text-[#52525B]">
+                      Pull paid transactions directly from your Bachs account using{' '}
+                      <span className="font-mono text-[#18181B]">BACHS_SECRET_KEY</span>.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleSyncFromBachs}
+                      disabled={saving}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#18181B] hover:bg-[#27272A] rounded-lg whitespace-nowrap shrink-0"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Sync from Bachs</span>
+                    </button>
+                  </div>
+
+                  <form
+                    onSubmit={handleRecordVerifiedPayment}
+                    className="bg-[#FAFAFA] border border-[#E4E4E7] rounded-xl p-4 space-y-3"
+                  >
+                    <p className="text-xs font-medium text-[#18181B]">
+                      Record a Direct OPAY / Bachs Payment to Live Front-End Total
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <input
+                        type="text"
+                        maxLength={60}
+                        value={recSupporter}
+                        onChange={(e) => setRecSupporter(e.target.value)}
+                        placeholder="Sender name"
+                        className="min-h-[40px] px-3 text-xs bg-white border border-[#D4D4D8] rounded-lg"
+                      />
+                      <input
+                        type="number"
+                        min={1000}
+                        value={recAmountNgn}
+                        onChange={(e) => setRecAmountNgn(e.target.value)}
+                        placeholder="Amount (min 1000)"
+                        className="min-h-[40px] px-3 font-mono text-xs bg-white border border-[#D4D4D8] rounded-lg"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <input
+                        type="text"
+                        maxLength={160}
+                        value={recDishSummary}
+                        onChange={(e) => setRecDishSummary(e.target.value)}
+                        placeholder="Dish or label (e.g. Smoky Party Jollof)"
+                        className="min-h-[40px] px-3 text-xs bg-white border border-[#D4D4D8] rounded-lg"
+                      />
+                      <select
+                        value={recMethod}
+                        onChange={(e) =>
+                          setRecMethod(
+                            e.target.value === 'bachs_link'
+                              ? 'bachs_link'
+                              : 'bachs_transfer'
+                          )
+                        }
+                        className="min-h-[40px] px-3 text-xs bg-white border border-[#D4D4D8] rounded-lg"
+                      >
+                        <option value="bachs_transfer">OPAY Bank Transfer</option>
+                        <option value="bachs_link">Bachs Link</option>
+                      </select>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        maxLength={280}
+                        value={recNote}
+                        onChange={(e) => setRecNote(e.target.value)}
+                        placeholder="Optional note..."
+                        className="flex-1 min-h-[40px] px-3 text-xs bg-white border border-[#D4D4D8] rounded-lg"
+                      />
+                      <button
+                        type="submit"
+                        disabled={saving}
+                        className="px-4 py-2 text-xs font-medium text-white bg-[#D97706] hover:bg-[#B45309] rounded-lg whitespace-nowrap shrink-0"
+                      >
+                        + Add Verified Payment
+                      </button>
+                    </div>
+                  </form>
+
                   {gifts.length === 0 ? (
                     <p className="text-sm text-[#71717A] py-8 text-center">
                       No supporter meal gifts recorded in Firestore yet.
@@ -808,18 +1083,28 @@ export function CreatorStudioDrawer({
                               {gift.dishSummary} · Ref {gift.paymentReference}
                             </p>
                           </div>
-                          <span
-                            className={`inline-flex items-center gap-1 text-xs font-medium ${
-                              gift.status === 'verified'
-                                ? 'text-[#15803D]'
-                                : 'text-[#B45309]'
-                            }`}
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            {gift.status === 'verified'
-                              ? 'Verified'
-                              : 'Pending'}
-                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span
+                              className={`inline-flex items-center gap-1 text-xs font-medium ${
+                                gift.status === 'verified'
+                                  ? 'text-[#15803D]'
+                                  : 'text-[#B45309]'
+                              }`}
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              {gift.status === 'verified'
+                                ? 'Verified'
+                                : 'Pending'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteReceipt(gift)}
+                              aria-label={`Remove receipt ${gift.paymentReference}`}
+                              className="p-1.5 rounded-md text-[#71717A] hover:text-[#B91C1C] hover:bg-white border border-transparent hover:border-[#E4E4E7]"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
 
                         {gift.note && (
