@@ -41,6 +41,7 @@ import {
   type CreatorProfile,
   type CurrencyCode,
   type MealGift,
+  type MealReceiptProof,
   type MenuCategory,
   type MenuItem,
 } from './data/nomsoDefaults';
@@ -71,6 +72,9 @@ export default function App() {
   const [hasFirestoreMenu, setHasFirestoreMenu] = useState(false);
   const [gifts, setGifts] = useState<MealGift[]>([]);
   const [giftsLoading, setGiftsLoading] = useState(true);
+  const [proofsByGiftId, setProofsByGiftId] = useState<
+    Record<string, MealReceiptProof>
+  >({});
 
   const [currency, setCurrency] = useState<CurrencyCode>('NGN');
   const [activeCategory, setActiveCategory] = useState<CategoryFilter>('All');
@@ -256,6 +260,50 @@ export default function App() {
     return unsub;
   }, []);
 
+  // Private payment screenshot proofs listener (admin-only)
+  useEffect(() => {
+    if (!isNomsoAdmin) {
+      setProofsByGiftId({});
+      return;
+    }
+    const proofsQuery = query(
+      collection(db, 'mealReceiptProofs'),
+      orderBy('createdAt', 'desc'),
+      limit(30)
+    );
+    const unsub = onSnapshot(
+      proofsQuery,
+      (snap) => {
+        const next: Record<string, MealReceiptProof> = {};
+        for (const docSnap of snap.docs) {
+          const d = docSnap.data();
+          const ts = d.createdAt?.toMillis ? d.createdAt.toMillis() : Date.now();
+          const mime =
+            d.mimeType === 'image/png' || d.mimeType === 'image/webp'
+              ? d.mimeType
+              : 'image/jpeg';
+          next[docSnap.id] = {
+            giftId: String(d.giftId || docSnap.id),
+            imageData: String(d.imageData || ''),
+            fileName: String(d.fileName || 'receipt.jpg'),
+            mimeType: mime,
+            senderUid: String(d.senderUid || 'guest'),
+            createdAtMs: ts,
+          };
+        }
+        setProofsByGiftId(next);
+      },
+      (error) => {
+        handleFirestoreError(
+          error,
+          OperationType.LIST,
+          'mealReceiptProofs'
+        );
+      }
+    );
+    return unsub;
+  }, [isNomsoAdmin]);
+
   // Optional check for URL return from Bachs hosted checkout
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -286,11 +334,16 @@ export default function App() {
     return itemSum + (customAmountNgn > 0 ? 1 : 0);
   }, [basket, customAmountNgn]);
 
-  const liveRaisedNgn = useMemo(
-    () => gifts.reduce((sum, g) => sum + g.amountNgn, 0),
+  const verifiedGifts = useMemo(
+    () => gifts.filter((g) => g.status === 'verified'),
     [gifts]
   );
-  const liveMealsCount = gifts.length;
+  const liveRaisedNgn = useMemo(
+    () => verifiedGifts.reduce((sum, g) => sum + g.amountNgn, 0),
+    [verifiedGifts]
+  );
+  const liveMealsCount = verifiedGifts.length;
+  const pendingMealsCount = gifts.length - verifiedGifts.length;
   const mostGiftedDish = useMemo(() => {
     if (gifts.length === 0) {
       return {
@@ -571,7 +624,10 @@ export default function App() {
                   Math.round(liveRaisedNgn / 1500),
                   currency
                 )}{' '}
-                total received live
+                verified total
+                {pendingMealsCount > 0
+                  ? ` · ${pendingMealsCount} pending check`
+                  : ''}
               </p>
             </div>
 
@@ -1163,6 +1219,7 @@ export default function App() {
         profile={profile}
         menuItems={menuItems}
         gifts={gifts}
+        proofsByGiftId={proofsByGiftId}
         hasFirestoreMenu={hasFirestoreMenu}
       />
     </div>

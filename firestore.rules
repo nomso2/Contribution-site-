@@ -112,6 +112,21 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidReceiptProof(data) {
+      return data.keys().hasAll([
+          'giftId', 'imageData', 'fileName', 'mimeType', 'senderUid', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'giftId', 'imageData', 'fileName', 'mimeType', 'senderUid', 'createdAt'
+        ])
+        && data.giftId is string && data.giftId.size() >= 4 && data.giftId.size() <= 128 && data.giftId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.imageData is string && data.imageData.size() >= 30 && data.imageData.size() <= 500000 && data.imageData.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        && data.fileName is string && data.fileName.size() <= 120
+        && data.mimeType in ['image/jpeg', 'image/png', 'image/webp']
+        && data.senderUid is string && data.senderUid.size() <= 128
+        && data.createdAt == request.time;
+    }
+
     match /creators/{creatorId} {
       allow get: if isValidId(creatorId);
       allow list: if false;
@@ -136,7 +151,13 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().cheersCount == 0
         && incoming().creatorReply == ''
-        && (isAdmin() || incoming().status == 'pledged')
+        && (
+          isAdmin()
+          || (
+            incoming().status == 'pledged'
+            && existsAfter(/databases/$(database)/documents/mealReceiptProofs/$(giftId))
+          )
+        )
         && (
           incoming().senderUid == 'guest'
           || (isSignedIn() && incoming().senderUid == request.auth.uid)
@@ -161,6 +182,21 @@ service cloud.firestore {
             && incoming().cheersCount == existing().cheersCount + 1
           )
         );
+      allow delete: if isAdmin() && isValidId(giftId);
+    }
+
+    match /mealReceiptProofs/{giftId} {
+      allow get: if isAdmin() && isValidId(giftId);
+      allow list: if isAdmin();
+      allow create: if isValidId(giftId)
+        && isValidReceiptProof(incoming())
+        && incoming().giftId == giftId
+        && (
+          incoming().senderUid == 'guest'
+          || (isSignedIn() && incoming().senderUid == request.auth.uid)
+        )
+        && existsAfter(/databases/$(database)/documents/mealGifts/$(giftId));
+      allow update: if false;
       allow delete: if isAdmin() && isValidId(giftId);
     }
   }

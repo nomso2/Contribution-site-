@@ -222,6 +222,49 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "MealReceiptProof": {
+      "title": "MealReceiptProof",
+      "description": "Private OPAY or Bachs transfer screenshot uploaded by a supporter for manual creator verification.",
+      "type": "object",
+      "properties": {
+        "giftId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "imageData": {
+          "type": "string",
+          "minLength": 30,
+          "maxLength": 500000,
+          "pattern": "^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$"
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/jpeg", "image/png", "image/webp"]
+        },
+        "senderUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "giftId",
+        "imageData",
+        "fileName",
+        "mimeType",
+        "senderUid",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -242,6 +285,12 @@
         "$ref": "#/entities/MealGift"
       },
       "description": "Public supporter wall of meal gifts and creator replies."
+    },
+    "/mealReceiptProofs/{giftId}": {
+      "schema": {
+        "$ref": "#/entities/MealReceiptProof"
+      },
+      "description": "Private payment screenshot proofs readable only by the creator."
     }
   }
 }

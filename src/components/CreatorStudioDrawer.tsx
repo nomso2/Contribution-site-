@@ -12,6 +12,7 @@ import {
   UserCheck,
   Trash2,
   RefreshCw,
+  Eye,
 } from 'lucide-react';
 import { signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
@@ -36,6 +37,7 @@ import {
   type CreatorProfile,
   type CurrencyCode,
   type MealGift,
+  type MealReceiptProof,
   type MenuCategory,
   type MenuItem,
 } from '../data/nomsoDefaults';
@@ -47,6 +49,7 @@ interface CreatorStudioDrawerProps {
   profile: CreatorProfile;
   menuItems: MenuItem[];
   gifts: MealGift[];
+  proofsByGiftId: Record<string, MealReceiptProof>;
   hasFirestoreMenu: boolean;
 }
 
@@ -67,12 +70,14 @@ export function CreatorStudioDrawer({
   profile,
   menuItems,
   gifts,
+  proofsByGiftId,
   hasFirestoreMenu,
 }: CreatorStudioDrawerProps) {
   const [tab, setTab] = useState<StudioTab>('bachs');
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [activeProofGiftId, setActiveProofGiftId] = useState<string | null>(null);
 
   // Form states synced with profile
   const [formProfile, setFormProfile] = useState<CreatorProfile>(profile);
@@ -299,6 +304,10 @@ export function CreatorStudioDrawer({
     setErrorMsg(null);
     try {
       await deleteDoc(doc(db, 'mealGifts', gift.id));
+      await deleteDoc(doc(db, 'mealReceiptProofs', gift.id)).catch(() => {});
+      if (activeProofGiftId === gift.id) {
+        setActiveProofGiftId(null);
+      }
       setStatusMsg(`Removed entry ${gift.paymentReference}.`);
     } catch (fsErr) {
       handleFirestoreError(fsErr, OperationType.DELETE, `mealGifts/${gift.id}`);
@@ -1062,88 +1071,123 @@ export function CreatorStudioDrawer({
                       No supporter meal gifts recorded in Firestore yet.
                     </p>
                   ) : (
-                    gifts.map((gift) => (
-                      <div
-                        key={gift.id}
-                        className="bg-[#FAFAFA] border border-[#E4E4E7] rounded-xl p-4 space-y-3"
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div>
-                            <p className="text-sm font-medium text-[#18181B]">
-                              {gift.supporterName} ·{' '}
-                              <span className="font-mono tabular-nums">
-                                {formatCurrency(
-                                  gift.amountNgn,
-                                  gift.amountUsd,
-                                  gift.currency
-                                )}
+                    gifts.map((gift) => {
+                      const proof = proofsByGiftId[gift.id];
+                      return (
+                        <div
+                          key={gift.id}
+                          className="bg-[#FAFAFA] border border-[#E4E4E7] rounded-xl p-4 space-y-3"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <p className="text-sm font-medium text-[#18181B]">
+                                {gift.supporterName} ·{' '}
+                                <span className="font-mono tabular-nums">
+                                  {formatCurrency(
+                                    gift.amountNgn,
+                                    gift.amountUsd,
+                                    gift.currency
+                                  )}
+                                </span>
+                              </p>
+                              <p className="text-xs text-[#52525B]">
+                                {gift.dishSummary} · Ref {gift.paymentReference}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span
+                                className={`inline-flex items-center gap-1 text-xs font-medium ${
+                                  gift.status === 'verified'
+                                    ? 'text-[#15803D]'
+                                    : 'text-[#B45309]'
+                                }`}
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                {gift.status === 'verified'
+                                  ? 'Verified'
+                                  : 'Pending'}
                               </span>
-                            </p>
-                            <p className="text-xs text-[#52525B]">
-                              {gift.dishSummary} · Ref {gift.paymentReference}
-                            </p>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteReceipt(gift)}
+                                aria-label={`Remove receipt ${gift.paymentReference}`}
+                                className="p-1.5 rounded-md text-[#71717A] hover:text-[#B91C1C] hover:bg-white border border-transparent hover:border-[#E4E4E7]"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span
-                              className={`inline-flex items-center gap-1 text-xs font-medium ${
-                                gift.status === 'verified'
-                                  ? 'text-[#15803D]'
-                                  : 'text-[#B45309]'
-                              }`}
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              {gift.status === 'verified'
-                                ? 'Verified'
-                                : 'Pending'}
-                            </span>
+
+                          {gift.note && (
+                            <p className="text-xs text-[#52525B] italic">
+                              “{gift.note}”
+                            </p>
+                          )}
+
+                          {proof ? (
+                            <div className="flex items-center justify-between gap-3 bg-white border border-[#E4E4E7] rounded-lg p-2.5">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <img
+                                  src={proof.imageData}
+                                  alt={`Payment proof from ${gift.supporterName}`}
+                                  className="w-12 h-12 rounded-md object-cover border border-[#E4E4E7] shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <p className="text-xs font-medium text-[#18181B]">
+                                    Payment Screenshot Attached
+                                  </p>
+                                  <p className="text-[11px] text-[#71717A] truncate">
+                                    {proof.fileName}
+                                  </p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setActiveProofGiftId(gift.id)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#18181B] bg-[#FAFAFA] hover:bg-[#F4F4F5] border border-[#E4E4E7] rounded-lg whitespace-nowrap shrink-0"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>View Proof</span>
+                              </button>
+                            </div>
+                          ) : gift.status !== 'verified' ? (
+                            <p className="text-[11px] text-[#B45309] bg-[#FFFBEB] border border-[#FDE68A] rounded-md px-2.5 py-1.5">
+                              No payment screenshot attached (submitted before screenshot proof was required).
+                            </p>
+                          ) : null}
+
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              maxLength={280}
+                              value={replyDrafts[gift.id] ?? gift.creatorReply}
+                              onChange={(e) =>
+                                setReplyDrafts((d) => ({
+                                  ...d,
+                                  [gift.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Write a quick thank-you note..."
+                              className="flex-1 min-h-[38px] px-3 text-xs bg-white border border-[#D4D4D8] rounded-lg"
+                            />
                             <button
                               type="button"
-                              onClick={() => handleDeleteReceipt(gift)}
-                              aria-label={`Remove receipt ${gift.paymentReference}`}
-                              className="p-1.5 rounded-md text-[#71717A] hover:text-[#B91C1C] hover:bg-white border border-transparent hover:border-[#E4E4E7]"
+                              onClick={() =>
+                                handleVerifyAndReply(
+                                  gift,
+                                  gift.status !== 'verified'
+                                )
+                              }
+                              className="px-3.5 py-2 text-xs font-medium text-white bg-[#18181B] hover:bg-[#27272A] rounded-lg whitespace-nowrap shrink-0"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              {gift.status === 'verified'
+                                ? 'Save Reply'
+                                : 'Verify & Thank'}
                             </button>
                           </div>
                         </div>
-
-                        {gift.note && (
-                          <p className="text-xs text-[#52525B] italic">
-                            “{gift.note}”
-                          </p>
-                        )}
-
-                        <div className="flex flex-col sm:flex-row gap-2">
-                          <input
-                            type="text"
-                            maxLength={280}
-                            value={replyDrafts[gift.id] ?? gift.creatorReply}
-                            onChange={(e) =>
-                              setReplyDrafts((d) => ({
-                                ...d,
-                                [gift.id]: e.target.value,
-                              }))
-                            }
-                            placeholder="Write a quick thank-you note..."
-                            className="flex-1 min-h-[38px] px-3 text-xs bg-white border border-[#D4D4D8] rounded-lg"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleVerifyAndReply(
-                                gift,
-                                gift.status !== 'verified'
-                              )
-                            }
-                            className="px-3.5 py-2 text-xs font-medium text-white bg-[#18181B] hover:bg-[#27272A] rounded-lg whitespace-nowrap shrink-0"
-                          >
-                            {gift.status === 'verified'
-                              ? 'Save Reply'
-                              : 'Verify & Thank'}
-                          </button>
-                        </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               )}
@@ -1151,6 +1195,79 @@ export function CreatorStudioDrawer({
           )}
         </div>
       </div>
+
+      {/* Payment Screenshot Lightbox Modal */}
+      {activeProofGiftId && proofsByGiftId[activeProofGiftId] && (() => {
+        const gift = gifts.find((g) => g.id === activeProofGiftId);
+        const proof = proofsByGiftId[activeProofGiftId];
+        return (
+          <div
+            className="fixed inset-0 z-[60] bg-black/75 flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Payment receipt screenshot"
+            onClick={() => setActiveProofGiftId(null)}
+          >
+            <div
+              className="bg-white rounded-xl max-w-lg w-full max-h-[90vh] overflow-y-auto border border-[#E4E4E7] p-4 sm:p-5 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-lg font-semibold text-[#18181B]">
+                    {gift ? `${gift.supporterName} · ₦${gift.amountNgn.toLocaleString('en-NG')}` : 'Payment Screenshot'}
+                  </h3>
+                  {gift && (
+                    <p className="text-xs text-[#52525B]">
+                      {gift.dishSummary} · Ref {gift.paymentReference}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveProofGiftId(null)}
+                  aria-label="Close screenshot preview"
+                  className="p-2 rounded-lg border border-[#E4E4E7] hover:bg-[#F4F4F5]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] overflow-hidden">
+                <img
+                  src={proof.imageData}
+                  alt="Full payment receipt screenshot"
+                  className="w-full max-h-[60vh] object-contain mx-auto"
+                />
+              </div>
+
+              {gift && (
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteReceipt(gift)}
+                    className="px-3.5 py-2 text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] rounded-lg"
+                  >
+                    Delete Fake Entry
+                  </button>
+                  {gift.status !== 'verified' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await handleVerifyAndReply(gift, true);
+                        setActiveProofGiftId(null);
+                      }}
+                      className="px-4 py-2 text-xs font-medium text-white bg-[#15803D] hover:bg-[#166534] rounded-lg"
+                    >
+                      Confirm &amp; Mark Verified
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

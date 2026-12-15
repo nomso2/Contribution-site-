@@ -1,4 +1,4 @@
-import { useState, useEffect, type FormEvent } from 'react';
+import { useState, useEffect, useRef, type FormEvent, type ChangeEvent } from 'react';
 import {
   X,
   Plus,
@@ -9,8 +9,11 @@ import {
   AlertCircle,
   Landmark,
   Link2,
+  Upload,
+  ImageIcon,
+  Trash2,
 } from 'lucide-react';
-import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { auth, db, OperationType, handleFirestoreError } from '../lib/firebase';
 import {
   formatCurrency,
@@ -48,6 +51,62 @@ function generateReference(): string {
   return `NOMSO-${Math.floor(1000 + Math.random() * 9000)}`;
 }
 
+interface ReceiptProofDraft {
+  imageData: string;
+  fileName: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+}
+
+async function compressReceiptImage(file: File): Promise<ReceiptProofDraft> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please choose an image screenshot (JPG, PNG, or WebP).');
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not read that image file.'));
+      el.src = objectUrl;
+    });
+
+    const renderScaled = (maxDim: number, quality: number): string => {
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Unable to process screenshot image.');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      return canvas.toDataURL('image/jpeg', quality);
+    };
+
+    let dataUrl = renderScaled(1080, 0.78);
+    if (dataUrl.length > 440_000) {
+      dataUrl = renderScaled(780, 0.62);
+    }
+    if (dataUrl.length > 480_000) {
+      dataUrl = renderScaled(600, 0.52);
+    }
+    if (dataUrl.length > 495_000) {
+      throw new Error('Screenshot is too large. Please crop or use a smaller image.');
+    }
+
+    return {
+      imageData: dataUrl,
+      fileName: (file.name || 'payment-receipt.jpg').slice(0, 120),
+      mimeType: 'image/jpeg',
+    };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export function TreatCheckoutDrawer({
   open,
   onClose,
@@ -66,6 +125,9 @@ export function TreatCheckoutDrawer({
   const [paymentMethod, setPaymentMethod] =
     useState<PaymentMethodTab>('bachs_transfer');
   const [paymentRef, setPaymentRef] = useState(() => generateReference());
+  const [receiptProof, setReceiptProof] = useState<ReceiptProofDraft | null>(null);
+  const [processingImage, setProcessingImage] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -142,6 +204,25 @@ export function TreatCheckoutDrawer({
     }
   };
 
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMsg(null);
+    setProcessingImage(true);
+    try {
+      const processed = await compressReceiptImage(file);
+      setReceiptProof(processed);
+    } catch (err) {
+      setReceiptProof(null);
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to attach that screenshot.'
+      );
+    } finally {
+      setProcessingImage(false);
+      if (e.target) e.target.value = '';
+    }
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -155,6 +236,12 @@ export function TreatCheckoutDrawer({
       setErrorMsg('Minimum meal treat amount is ₦1,000 with no maximum limit.');
       return;
     }
+    if (!receiptProof) {
+      setErrorMsg(
+        'Please upload a screenshot of your OPAY or Bachs payment receipt before marking this meal as bought.'
+      );
+      return;
+    }
 
     const cleanNote = note.trim().slice(0, 280);
     const giftId = generateGiftId();
@@ -163,7 +250,8 @@ export function TreatCheckoutDrawer({
     setSubmitting(true);
     try {
       const senderUid = auth.currentUser?.uid || 'guest';
-      const payload = {
+      const now = serverTimestamp();
+      const giftPayload = {
         supporterName: cleanName,
         dishSummary,
         dishIds,
@@ -177,13 +265,26 @@ export function TreatCheckoutDrawer({
         creatorReply: '',
         cheersCount: 0,
         senderUid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        createdAt: now,
+        updatedAt: now,
       };
+
+      const proofPayload = {
+        giftId,
+        imageData: receiptProof.imageData,
+        fileName: receiptProof.fileName,
+        mimeType: receiptProof.mimeType,
+        senderUid,
+        createdAt: now,
+      };
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'mealGifts', giftId), giftPayload);
+      batch.set(doc(db, 'mealReceiptProofs', giftId), proofPayload);
 
       const path = `mealGifts/${giftId}`;
       try {
-        await setDoc(doc(db, 'mealGifts', giftId), payload);
+        await batch.commit();
       } catch (fsErr) {
         handleFirestoreError(fsErr, OperationType.CREATE, path);
       }
@@ -196,6 +297,7 @@ export function TreatCheckoutDrawer({
         totalUsd,
         method: paymentMethod,
       });
+      setReceiptProof(null);
       setPaymentRef(generateReference());
       onSuccessComplete();
     } catch (err) {
@@ -211,6 +313,7 @@ export function TreatCheckoutDrawer({
 
   const resetAndClose = () => {
     setReceipt(null);
+    setReceiptProof(null);
     setSupporterName('');
     setNote('');
     setErrorMsg(null);
@@ -258,7 +361,7 @@ export function TreatCheckoutDrawer({
                 <div className="flex items-center justify-between gap-3">
                   <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#15803D]">
                     <Check className="w-4 h-4" aria-hidden="true" />
-                    Posted to Nomso’s Wall
+                    Proof Sent · Pending Verification
                   </span>
                   <span className="font-mono text-xs text-[#52525B] tabular-nums">
                     {receipt.reference}
@@ -270,11 +373,11 @@ export function TreatCheckoutDrawer({
                     Thank you, {receipt.supporterName}!
                   </p>
                   <p className="text-sm text-[#52525B] mt-1 leading-relaxed">
-                    Your treat ({receipt.dishSummary}) totaling{' '}
+                    Your order ({receipt.dishSummary}) for{' '}
                     <span className="font-mono font-medium text-[#18181B] tabular-nums">
                       {formatCurrency(receipt.totalNgn, receipt.totalUsd, currency)}
                     </span>{' '}
-                    is now live on Nomso’s table.
+                    and payment screenshot have been sent to Nomso for manual verification.
                   </p>
                 </div>
 
@@ -666,6 +769,98 @@ export function TreatCheckoutDrawer({
 
               </div>
 
+              {/* Required Payment Screenshot Proof */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="receipt-proof-upload"
+                    className="block text-sm font-medium text-[#18181B]"
+                  >
+                    Upload Payment Screenshot
+                  </label>
+                  <span className="text-[11px] font-medium text-[#B45309]">
+                    Required before marking bought
+                  </span>
+                </div>
+                <p className="text-xs text-[#52525B] leading-relaxed">
+                  After sending{' '}
+                  <span className="font-mono font-medium text-[#18181B]">
+                    {formatCurrency(totalNgn, totalUsd, currency)}
+                  </span>{' '}
+                  to Nomso’s OPAY or Bachs link, attach your transfer receipt
+                  screenshot so Nomso can confirm it.
+                </p>
+
+                <input
+                  ref={fileInputRef}
+                  id="receipt-proof-upload"
+                  type="file"
+                  accept="image/*"
+                  onChange={handleFileChange}
+                  className="sr-only"
+                />
+
+                {receiptProof ? (
+                  <div className="bg-[#FAFAFA] border border-[#E4E4E7] rounded-xl p-3 space-y-3">
+                    <div className="rounded-lg overflow-hidden border border-[#E4E4E7] bg-white">
+                      <img
+                        src={receiptProof.imageData}
+                        alt="Uploaded payment receipt screenshot"
+                        className="w-full max-h-56 object-contain mx-auto"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-3 text-xs">
+                      <span className="inline-flex items-center gap-1.5 text-[#15803D] font-medium truncate">
+                        <Check className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{receiptProof.fileName}</span>
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="px-2.5 py-1.5 font-medium text-[#18181B] bg-white border border-[#E4E4E7] rounded-md hover:bg-[#F4F4F5]"
+                        >
+                          Replace
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReceiptProof(null)}
+                          aria-label="Remove uploaded screenshot"
+                          className="p-1.5 text-[#71717A] hover:text-[#B91C1C] bg-white border border-[#E4E4E7] rounded-md"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={processingImage}
+                    className="w-full border border-dashed border-[#D4D4D8] hover:border-[#D97706] bg-[#FAFAFA] hover:bg-[#FFFBEB]/40 rounded-xl px-4 py-6 flex flex-col items-center justify-center gap-2 text-center transition-colors"
+                  >
+                    <div className="w-10 h-10 rounded-full bg-white border border-[#E4E4E7] flex items-center justify-center text-[#18181B]">
+                      {processingImage ? (
+                        <ImageIcon className="w-4 h-4 animate-pulse" />
+                      ) : (
+                        <Upload className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-medium text-[#18181B]">
+                        {processingImage
+                          ? 'Preparing screenshot...'
+                          : 'Tap to upload OPAY / Bachs receipt screenshot'}
+                      </p>
+                      <p className="text-[11px] text-[#71717A]">
+                        PNG, JPG, or WebP from your phone gallery
+                      </p>
+                    </div>
+                  </button>
+                )}
+              </div>
+
               {errorMsg && (
                 <div className="flex items-start gap-2 p-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -673,17 +868,26 @@ export function TreatCheckoutDrawer({
                 </div>
               )}
 
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full px-5 py-3.5 text-sm font-medium text-white bg-[#D97706] hover:bg-[#B45309] disabled:opacity-60 rounded-lg transition-colors min-h-[48px]"
-              >
-                {submitting
-                  ? 'Posting Treat...'
-                  : paymentMethod === 'bachs_transfer'
-                    ? `I’ve Sent ${formatCurrency(totalNgn, totalUsd, currency)} · Post to Wall`
-                    : `Post Treat & Open Bachs Link`}
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="submit"
+                  disabled={submitting || processingImage}
+                  className={`w-full px-5 py-3.5 text-sm font-medium text-white rounded-lg transition-colors min-h-[48px] ${
+                    receiptProof
+                      ? 'bg-[#D97706] hover:bg-[#B45309]'
+                      : 'bg-[#71717A] hover:bg-[#52525B]'
+                  } disabled:opacity-60`}
+                >
+                  {submitting
+                    ? 'Submitting Proof...'
+                    : `Mark as Bought (${formatCurrency(totalNgn, totalUsd, currency)})`}
+                </button>
+                {!receiptProof && (
+                  <p className="text-[11px] text-center text-[#71717A]">
+                    Attach your payment screenshot above to complete your order
+                  </p>
+                )}
+              </div>
             </form>
           )}
         </div>

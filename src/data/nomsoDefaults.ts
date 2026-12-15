@@ -54,6 +54,15 @@ export interface MealGift {
   createdAtMs: number;
 }
 
+export interface MealReceiptProof {
+  giftId: string;
+  imageData: string;
+  fileName: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  senderUid: string;
+  createdAtMs: number;
+}
+
 export const HERO_SPREAD_IMAGE =
   '/src/assets/images/hero_nomso_table_1797366825843.jpg';
 
